@@ -38,24 +38,20 @@ public class EsclClient {
     public static ScanCapabilities getCapabilities(PrinterInfo printer) {
         ScanCapabilities caps = new ScanCapabilities();
         String path = normalizePath(printer.esclPath);
-        String[] candidates = new String[]{
-                (printer.esclUseTls ? "https://" : "http://") + printer.host + ":" + printer.esclPort + path + "/ScannerCapabilities",
-                "https://" + printer.host + ":443" + path + "/ScannerCapabilities",
-                "http://" + printer.host + ":80" + path + "/ScannerCapabilities",
-                "http://" + printer.host + ":8080" + path + "/ScannerCapabilities"
-        };
-        int[] ports = new int[]{printer.esclPort, 443, 80, 8080};
-        boolean[] tlsFlags = new boolean[]{printer.esclUseTls, true, false, false};
+        int[] ports = new int[]{printer.esclPort, 80, 443, 443, 80, 8080, 8080};
+        boolean[] tlsFlags = new boolean[]{printer.esclUseTls, false, true, false, true, false, true};
 
         String lastErr = null;
-        for (int i = 0; i < candidates.length; i++) {
+        for (int i = 0; i < ports.length; i++) {
+            String scheme = tlsFlags[i] ? "https" : "http";
+            String url = scheme + "://" + printer.host + ":" + ports[i] + path + "/ScannerCapabilities";
             try {
-                String xml = httpGetString(candidates[i], 4000, 5000);
-                if (xml != null && !xml.isEmpty()) {
+                HttpResult res = httpGetWithUpgrade(url, 4000, 5000);
+                if (res.body != null && !res.body.isEmpty()) {
                     caps.available = true;
-                    caps.workingPort = ports[i];
-                    caps.workingTls = tlsFlags[i];
-                    parseCapabilities(xml, caps);
+                    caps.workingPort = res.finalPort > 0 ? res.finalPort : ports[i];
+                    caps.workingTls = res.finalTls;
+                    parseCapabilities(res.body, caps);
                     return caps;
                 }
             } catch (Exception e) {
@@ -67,6 +63,21 @@ public class EsclClient {
     }
 
     public static byte[] scanOnce(PrinterInfo printer, ScanOptions opts) throws IOException {
+        try {
+            return scanOnceDirect(printer, opts, true);
+        } catch (java.net.ConnectException | java.net.SocketTimeoutException connErr) {
+            // Saved port/scheme refused connection (e.g. :443 closed). Re-probe working eSCL endpoint once.
+            ScanCapabilities caps = getCapabilities(printer);
+            if (caps.available) {
+                printer.esclPort = caps.workingPort;
+                printer.esclUseTls = caps.workingTls;
+                return scanOnceDirect(printer, opts, false);
+            }
+            throw connErr;
+        }
+    }
+
+    private static byte[] scanOnceDirect(PrinterInfo printer, ScanOptions opts, boolean allowUpgrade) throws IOException {
         String base = printer.getEsclBaseUrl();
         int width = opts.isA4 ? 2480 : 2550;   // 1/300 inch units
         int height = opts.isA4 ? 3508 : 3300;
@@ -104,10 +115,18 @@ public class EsclClient {
         int code = conn.getResponseCode();
         String location = conn.getHeaderField("Location");
         conn.disconnect();
-        if (code == 426 && !printer.esclUseTls) {
+        if (allowUpgrade && code == 426 && !printer.esclUseTls) {
+            // Upgrade on the SAME port first (Epson often serves HTTPS on the same port as HTTP 426)
             printer.esclUseTls = true;
-            if (printer.esclPort == 80) printer.esclPort = 443;
-            return scanOnce(printer, opts);
+            try {
+                return scanOnceDirect(printer, opts, false);
+            } catch (IOException samePortErr) {
+                if (printer.esclPort != 443) {
+                    printer.esclPort = 443;
+                    return scanOnceDirect(printer, opts, false);
+                }
+                throw samePortErr;
+            }
         }
         if (code == 409) {
             throw new IOException("Scanner is busy or ADF document feeder is empty (HTTP 409).");
@@ -165,7 +184,14 @@ public class EsclClient {
         return p;
     }
 
-    private static String httpGetString(String urlStr, int connectTimeout, int readTimeout) throws IOException {
+    private static class HttpResult {
+        String body;
+        boolean finalTls;
+        int finalPort;
+    }
+
+    private static HttpResult httpGetWithUpgrade(String urlStr, int connectTimeout, int readTimeout) throws IOException {
+        URL u = new URL(urlStr);
         HttpURLConnection conn = LanHttp.openConnection(urlStr);
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(connectTimeout);
@@ -173,7 +199,7 @@ public class EsclClient {
         int code = conn.getResponseCode();
         if (code == 426 && urlStr.startsWith("http://")) {
             conn.disconnect();
-            return httpGetString("https://" + urlStr.substring("http://".length()), connectTimeout, readTimeout);
+            return httpGetWithUpgrade("https://" + urlStr.substring("http://".length()), connectTimeout, readTimeout);
         }
         if (code != 200) {
             conn.disconnect();
@@ -186,7 +212,12 @@ public class EsclClient {
         while ((n = is.read(tmp)) != -1) out.write(tmp, 0, n);
         is.close();
         conn.disconnect();
-        return out.toString("UTF-8");
+
+        HttpResult res = new HttpResult();
+        res.body = out.toString("UTF-8");
+        res.finalTls = "https".equalsIgnoreCase(u.getProtocol());
+        res.finalPort = u.getPort() > 0 ? u.getPort() : (res.finalTls ? 443 : 80);
+        return res;
     }
 
     private static void parseCapabilities(String xml, ScanCapabilities caps) {

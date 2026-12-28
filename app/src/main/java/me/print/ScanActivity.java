@@ -124,6 +124,8 @@ public class ScanActivity extends AppCompatActivity {
         executor.execute(() -> {
             try {
                 byte[] bytes = EsclClient.scanOnce(printer, opts);
+                // Persist any auto-discovered port/TLS switch made during scanOnce
+                LocalPrefs.savePrinter(this, printer);
                 File dir = new File(getCacheDir(), "scans");
                 if (!dir.exists()) dir.mkdirs();
                 String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
