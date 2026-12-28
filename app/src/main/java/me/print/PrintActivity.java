@@ -43,7 +43,9 @@ public class PrintActivity extends AppCompatActivity {
     private PrinterInfo printer;
     private Bitmap loadedBitmap;
     private final List<Bitmap> photoList = new ArrayList<>();
-    private int photosPerPage = 1;
+    private final List<Uri> extraPhotoUris = new ArrayList<>();
+    private int activePhotoIdx = 0;
+    private int photosPerPage = 1; // 1 = separate page per photo (default!)
 
     private int pdfPageCount = 1;
     private int currentPdfPage = 0;
@@ -116,13 +118,8 @@ public class PrintActivity extends AppCompatActivity {
         findViewById(R.id.btnPrintSettings).setOnClickListener(v -> openSettingsScreen());
         txtPaperBadge.setOnClickListener(v -> openSettingsScreen());
 
-        findViewById(R.id.btnAddPhoto).setOnClickListener(v -> {
-            if (photoList.size() >= 4) {
-                Toast.makeText(this, "Maximum 4 photos per sheet", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            addPhotoPicker.launch(new String[]{"image/*"});
-        });
+        findViewById(R.id.btnAddPhoto).setOnClickListener(v ->
+                addPhotoPicker.launch(new String[]{"image/*"}));
 
         btnClear.setOnClickListener(v -> {
             if (isPdf) {
@@ -130,8 +127,8 @@ public class PrintActivity extends AppCompatActivity {
                 return;
             }
             if (photoList.size() > 1) {
-                photoList.remove(photoList.size() - 1);
-                if (photoList.size() == 1) photosPerPage = 1;
+                photoList.remove(activePhotoIdx);
+                if (activePhotoIdx >= photoList.size()) activePhotoIdx = photoList.size() - 1;
                 updatePaperBadge();
                 refreshPhotoCanvas();
                 renderFilmstrip();
@@ -142,21 +139,12 @@ public class PrintActivity extends AppCompatActivity {
 
         btnRotatePhoto.setOnClickListener(v -> {
             if (photoList.isEmpty()) return;
-            if (photosPerPage == 1 && loadedBitmap != null) {
-                Matrix m = new Matrix();
-                m.postRotate(90);
-                Bitmap rotated = Bitmap.createBitmap(
-                        photoList.get(0), 0, 0, photoList.get(0).getWidth(), photoList.get(0).getHeight(), m, true);
-                photoList.set(0, rotated);
-                refreshPhotoCanvas();
-            } else {
-                int idx = photoList.size() - 1;
-                Bitmap b = photoList.get(idx);
-                Matrix m = new Matrix();
-                m.postRotate(90);
-                photoList.set(idx, Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true));
-                refreshPhotoCanvas();
-            }
+            int idx = Math.max(0, Math.min(activePhotoIdx, photoList.size() - 1));
+            Bitmap b = photoList.get(idx);
+            Matrix m = new Matrix();
+            m.postRotate(90);
+            photoList.set(idx, Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true));
+            refreshPhotoCanvas();
             renderFilmstrip();
         });
 
@@ -200,14 +188,39 @@ public class PrintActivity extends AppCompatActivity {
         printer = (PrinterInfo) intent.getSerializableExtra("printer");
         if (printer == null) printer = LocalPrefs.loadPrinter(this);
 
-        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+        String action = intent.getAction();
+        extraPhotoUris.clear();
+
+        if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> uris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (uris != null && !uris.isEmpty()) {
+                fileUri = uris.get(0);
+                extraPhotoUris.addAll(uris);
+                isPdf = false;
+            }
+        } else if (Intent.ACTION_SEND.equals(action)) {
             fileUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             String type = intent.getType();
-            isPdf = type != null && type.contains("pdf");
+            isPdf = isPdfMimeOrUri(type, fileUri);
         } else {
+            // ACTION_VIEW ("Open with") or internal launch
             fileUri = intent.getData();
-            isPdf = intent.getBooleanExtra("isPdf", false);
+            String type = intent.getType();
+            isPdf = intent.getBooleanExtra("isPdf", false) || isPdfMimeOrUri(type, fileUri);
         }
+    }
+
+    private boolean isPdfMimeOrUri(String mime, Uri uri) {
+        if (mime != null && mime.toLowerCase().contains("pdf")) return true;
+        if (uri != null) {
+            try {
+                String resolved = getContentResolver().getType(uri);
+                if (resolved != null && resolved.toLowerCase().contains("pdf")) return true;
+            } catch (Exception ignored) {}
+            String s = uri.toString().toLowerCase();
+            if (s.endsWith(".pdf")) return true;
+        }
+        return false;
     }
 
     private void updatePaperBadge() {
@@ -220,8 +233,8 @@ public class PrintActivity extends AppCompatActivity {
             try {
                 Bitmap b = PrintHelper.decodeBitmap(this, uri, 2000);
                 photoList.add(b);
-                if (photoList.size() == 2 && photosPerPage < 2) photosPerPage = 2;
-                else if (photoList.size() >= 3 && photosPerPage < 4) photosPerPage = 4;
+                activePhotoIdx = photoList.size() - 1;
+                // Keep photosPerPage as user chose (default 1 = SEPARATE page per image!)
                 mainHandler.post(() -> {
                     updatePaperBadge();
                     refreshPhotoCanvas();
@@ -240,27 +253,34 @@ public class PrintActivity extends AppCompatActivity {
         int h = (int) (54 * d);
         int m = (int) (4 * d);
         for (int i = 0; i < photoList.size(); i++) {
+            final int idx = i;
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             iv.setImageBitmap(photoList.get(i));
             iv.setPadding(m / 2, m / 2, m / 2, m / 2);
-            iv.setBackgroundColor(Color.parseColor("#4D79FF"));
+            iv.setBackgroundColor(i == activePhotoIdx ? Color.parseColor("#4D79FF") : Color.parseColor("#555555"));
+            iv.setOnClickListener(v -> {
+                activePhotoIdx = idx;
+                refreshPhotoCanvas();
+                renderFilmstrip();
+            });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
             lp.setMargins(0, 0, m * 2, 0);
             iv.setLayoutParams(lp);
             layoutThumbnails.addView(iv);
         }
-        txtThumbCount.setText(photoList.size() + "/" + photoList.size());
+        txtThumbCount.setText((activePhotoIdx + 1) + "/" + photoList.size());
     }
 
     private void refreshPhotoCanvas() {
         if (photoList.isEmpty()) return;
+        activePhotoIdx = Math.max(0, Math.min(activePhotoIdx, photoList.size() - 1));
         printCanvas.setPaper(settings.paper);
         printCanvas.setBorderless(settings.borderless);
         printCanvas.setGrayscale(settings.grayscale);
         if (photosPerPage == 1 || photoList.size() == 1) {
             loadedBitmap = PrintHelper.applyPhotoEffects(
-                    photoList.get(0), settings.autoCorrect, settings.sharpness, settings.printDate);
+                    photoList.get(activePhotoIdx), settings.autoCorrect, settings.sharpness, settings.printDate);
             printCanvas.setBitmap(loadedBitmap, true);
         } else {
             int[] sz = printCanvas.getPageSizePts();
@@ -283,9 +303,16 @@ public class PrintActivity extends AppCompatActivity {
         } else {
             executor.execute(() -> {
                 try {
-                    loadedBitmap = PrintHelper.decodeBitmap(this, fileUri, 2400);
                     photoList.clear();
-                    photoList.add(loadedBitmap);
+                    if (!extraPhotoUris.isEmpty()) {
+                        for (Uri u : extraPhotoUris) {
+                            photoList.add(PrintHelper.decodeBitmap(this, u, 2200));
+                        }
+                    } else {
+                        photoList.add(PrintHelper.decodeBitmap(this, fileUri, 2400));
+                    }
+                    activePhotoIdx = 0;
+                    loadedBitmap = photoList.get(0);
                     mainHandler.post(() -> {
                         refreshPhotoCanvas();
                         renderFilmstrip();
@@ -356,6 +383,21 @@ public class PrintActivity extends AppCompatActivity {
             if ("All".equalsIgnoreCase(range)) return raw;
             List<Integer> selected = PrintHelper.parsePageRange(range, total);
             return PrintHelper.extractPdfPages(this, raw, selected);
+        } else if (photosPerPage == 1 && photoList.size() > 1) {
+            List<byte[]> jpgs = new ArrayList<>();
+            int[] sz = printCanvas.getPageSizePts();
+            for (Bitmap orig : photoList) {
+                Bitmap eff = PrintHelper.applyPhotoEffects(orig, settings.autoCorrect, settings.sharpness, settings.printDate);
+                float margin = settings.borderless ? 0f : 24f;
+                float availW = sz[0] - margin * 2f;
+                float availH = sz[1] - margin * 2f;
+                float sc = Math.min(availW / eff.getWidth(), availH / eff.getHeight());
+                float dw = eff.getWidth() * sc;
+                float dh = eff.getHeight() * sc;
+                RectF dst = new RectF((sz[0] - dw) / 2f, (sz[1] - dh) / 2f, (sz[0] + dw) / 2f, (sz[1] + dh) / 2f);
+                jpgs.add(PrintHelper.renderBitmapToJpegPlaced(eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale));
+            }
+            return PrintHelper.mergeImagesToPdf(jpgs);
         } else {
             Bitmap bmp = printCanvas.getBitmap() != null ? printCanvas.getBitmap() : PrintHelper.decodeBitmap(this, fileUri, 3000);
             int[] sz = printCanvas.getPageSizePts();
@@ -571,7 +613,34 @@ public class PrintActivity extends AppCompatActivity {
                 IppClient.PrintResult res;
                 IppClient.UploadProgress up = p -> setProgress.accept(20 + (p * 45) / 100, "Uploading to printer...");
 
-                if (!isPdf) {
+                if (!isPdf && photosPerPage == 1 && photoList.size() > 1) {
+                    // Print EACH selected image on its OWN separate page!
+                    res = new IppClient.PrintResult();
+                    int totalPhotos = photoList.size();
+                    int[] sz = printCanvas.getPageSizePts();
+                    for (int i = 0; i < totalPhotos; i++) {
+                        if (cancelled.get()) break;
+                        final int cur = i + 1;
+                        int basePct = 10 + (i * 55) / totalPhotos;
+                        setProgress.accept(basePct, "Printing photo " + cur + " of " + totalPhotos + "...");
+                        Bitmap eff = PrintHelper.applyPhotoEffects(
+                                photoList.get(i), settings.autoCorrect, settings.sharpness, settings.printDate);
+                        float margin = settings.borderless ? 0f : 24f;
+                        float availW = sz[0] - margin * 2f;
+                        float availH = sz[1] - margin * 2f;
+                        float sc = Math.min(availW / eff.getWidth(), availH / eff.getHeight());
+                        float dw = eff.getWidth() * sc;
+                        float dh = eff.getHeight() * sc;
+                        RectF dst = new RectF((sz[0] - dw) / 2f, (sz[1] - dh) / 2f,
+                                (sz[0] + dw) / 2f, (sz[1] + dh) / 2f);
+                        byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(
+                                eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale);
+                        opts.documentFormat = "image/jpeg";
+                        opts.jobName = "Photo " + cur + "/" + totalPhotos;
+                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, null);
+                        if (!res.ok) break;
+                    }
+                } else if (!isPdf) {
                     setProgress.accept(10, "Rendering photo...");
                     Bitmap bmp = printCanvas.getBitmap() != null ? printCanvas.getBitmap() : PrintHelper.decodeBitmap(this, fileUri, 3000);
                     int[] sz = printCanvas.getPageSizePts();
