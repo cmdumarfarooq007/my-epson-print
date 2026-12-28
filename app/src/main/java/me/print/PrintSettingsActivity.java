@@ -69,6 +69,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        me.print.net.LanHttp.init(this);
         setContentView(R.layout.activity_print_settings);
 
         list = findViewById(R.id.layoutSettingsList);
@@ -257,7 +258,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
             final PrinterInfo p = saved.get(i);
             pool.execute(() -> {
                 PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(p);
-                if (st.ok) LocalPrefs.savePrinter(this, p);
+                if (st.ok) LocalPrefs.updatePrinterMetadata(this, p);
                 String statusText = !st.ok ? "● Offline"
                         : (st.stateCode == 3 ? "● Free (Ready)"
                         : (st.stateCode == 4 ? "● Busy (Printing)" : "● Online"));

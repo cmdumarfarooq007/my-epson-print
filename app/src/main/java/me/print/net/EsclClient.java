@@ -174,6 +174,9 @@ public class EsclClient {
         String jobUrl = location.startsWith("http")
                 ? location
                 : (scheme + printer.host + ":" + printer.esclPort + (location.startsWith("/") ? location : "/" + location));
+        if (!LanHttp.isSameHostRedirect(base + "/ScanJobs", jobUrl)) {
+            throw new IOException("Blocked scan Location redirect to different host: " + jobUrl);
+        }
         if (jobUrl.endsWith("/")) jobUrl = jobUrl.substring(0, jobUrl.length() - 1);
         String docUrl = jobUrl + "/NextDocument";
 

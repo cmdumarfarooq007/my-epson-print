@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import me.print.model.PrinterInfo;
 
 /**
@@ -102,7 +103,7 @@ public class IppClient {
             writeAdditionalString(out, VAL_KEYWORD, "sides-supported");
             out.writeByte(TAG_END);
 
-            byte[] response = postIpp(printer, buf.toByteArray(), 3500, 5000, null);
+            byte[] response = postIpp(printer, buf.toByteArray(), 3500, 5000, null, null);
             if (response.length < 8) {
                 status.errorMessage = "Empty IPP response";
                 return status;
@@ -143,16 +144,27 @@ public class IppClient {
     }
 
     public static PrintResult printJob(PrinterInfo printer, byte[] documentBytes, PrintOptions opts) {
-        return printJobWithRetry(printer, documentBytes, opts, 0, null);
+        return printJobWithRetry(printer, documentBytes, opts, 0, null, null);
     }
 
     public static PrintResult printJob(PrinterInfo printer, byte[] documentBytes, PrintOptions opts, UploadProgress progress) {
-        return printJobWithRetry(printer, documentBytes, opts, 0, progress);
+        return printJobWithRetry(printer, documentBytes, opts, 0, progress, null);
+    }
+
+    public static PrintResult printJob(PrinterInfo printer, byte[] documentBytes, PrintOptions opts,
+                                       UploadProgress progress, AtomicBoolean cancelled) {
+        return printJobWithRetry(printer, documentBytes, opts, 0, progress, cancelled);
     }
 
     private static PrintResult printJobWithRetry(PrinterInfo printer, byte[] documentBytes,
-                                                 PrintOptions opts, int busyAttempt, UploadProgress progress) {
+                                                 PrintOptions opts, int busyAttempt,
+                                                 UploadProgress progress, AtomicBoolean cancelled) {
         PrintResult result = new PrintResult();
+        if (cancelled != null && cancelled.get()) {
+            result.ok = false;
+            result.message = "Canceled";
+            return result;
+        }
         try {
             ByteArrayOutputStream buf = new ByteArrayOutputStream(documentBytes.length + 512);
             DataOutputStream out = new DataOutputStream(buf);
@@ -191,7 +203,7 @@ public class IppClient {
             out.writeByte(TAG_END);
             out.write(documentBytes);
 
-            byte[] response = postIpp(printer, buf.toByteArray(), 8000, 30000, progress);
+            byte[] response = postIpp(printer, buf.toByteArray(), 8000, 30000, progress, cancelled);
             IppResponse parsed = parseResponse(response);
             result.ippStatus = parsed.statusCode;
             result.ok = parsed.statusCode < 0x0400;
@@ -199,11 +211,24 @@ public class IppClient {
             result.jobUri = parsed.firstString("job-uri", "");
             String msg = parsed.firstString("status-message", "");
 
+            if (cancelled != null && cancelled.get()) {
+                result.ok = false;
+                result.message = "Canceled";
+                return result;
+            }
+
             if (!result.ok && parsed.statusCode == IPP_SERVER_BUSY && busyAttempt < 4) {
-                try {
-                    Thread.sleep(2000L + (busyAttempt * 1000L));
-                } catch (InterruptedException ignored) {}
-                return printJobWithRetry(printer, documentBytes, opts, busyAttempt + 1, progress);
+                long waitMs = 2000L + (busyAttempt * 1000L);
+                long end = System.currentTimeMillis() + waitMs;
+                while (System.currentTimeMillis() < end) {
+                    if (cancelled != null && cancelled.get()) {
+                        result.ok = false;
+                        result.message = "Canceled";
+                        return result;
+                    }
+                    try { Thread.sleep(150); } catch (InterruptedException ignored) { break; }
+                }
+                return printJobWithRetry(printer, documentBytes, opts, busyAttempt + 1, progress, cancelled);
             }
 
             if (!result.ok && parsed.statusCode == 0x040B &&
@@ -220,7 +245,7 @@ public class IppClient {
                 minimal.mediaType = "";
                 minimal.colorMode = opts.colorMode;
                 minimal.quality = opts.quality;
-                return printJobWithRetry(printer, documentBytes, minimal, busyAttempt, progress);
+                return printJobWithRetry(printer, documentBytes, minimal, busyAttempt, progress, cancelled);
             }
 
             if (result.ok) {
@@ -230,7 +255,9 @@ public class IppClient {
             }
         } catch (Exception e) {
             result.ok = false;
-            result.message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            result.message = (cancelled != null && cancelled.get())
+                    ? "Canceled"
+                    : (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
         }
         return result;
     }
@@ -257,7 +284,7 @@ public class IppClient {
             writeStringAttr(out, VAL_KEYWORD, "requested-attributes", "job-state");
             out.writeByte(TAG_END);
 
-            byte[] response = postIpp(printer, buf.toByteArray(), 3500, 4000, null);
+            byte[] response = postIpp(printer, buf.toByteArray(), 3500, 4000, null, null);
             IppResponse parsed = parseResponse(response);
             if (parsed.statusCode >= 0x0400) return -1;
             return parsed.firstInt("job-state", -1);
@@ -287,7 +314,7 @@ public class IppClient {
             writeStringAttr(out, VAL_NAME_NO_LANG, "requesting-user-name", "MyEpsonPrint");
             out.writeByte(TAG_END);
 
-            byte[] response = postIpp(printer, buf.toByteArray(), 3500, 4000, null);
+            byte[] response = postIpp(printer, buf.toByteArray(), 3500, 4000, null, null);
             IppResponse parsed = parseResponse(response);
             return parsed.statusCode < 0x0400;
         } catch (Exception e) {
@@ -310,13 +337,13 @@ public class IppClient {
     }
 
     private static byte[] postIpp(PrinterInfo printer, byte[] payload, int connectTimeout,
-                                  int readTimeout, UploadProgress progress) throws IOException {
-        return postIppWithUpgrade(printer, printer.getIppHttpUrl(), payload, connectTimeout, readTimeout, true, progress);
+                                  int readTimeout, UploadProgress progress, AtomicBoolean cancelled) throws IOException {
+        return postIppWithUpgrade(printer, printer.getIppHttpUrl(), payload, connectTimeout, readTimeout, true, progress, cancelled);
     }
 
     private static byte[] postIppWithUpgrade(PrinterInfo printer, String urlStr, byte[] payload,
                                              int connectTimeout, int readTimeout, boolean allowUpgrade,
-                                             UploadProgress progress) throws IOException {
+                                             UploadProgress progress, AtomicBoolean cancelled) throws IOException {
         HttpURLConnection conn = null;
         InputStream is = null;
         OutputStream os = null;
@@ -328,7 +355,6 @@ public class IppClient {
             conn.setConnectTimeout(connectTimeout);
             conn.setReadTimeout(readTimeout);
             conn.setRequestProperty("Content-Type", "application/ipp");
-            // Explicitly close socket after each request so printer's embedded server never hangs busy
             conn.setRequestProperty("Connection", "close");
             conn.setFixedLengthStreamingMode(payload.length);
 
@@ -336,6 +362,9 @@ public class IppClient {
             int chunkSize = 8192;
             int sent = 0;
             while (sent < payload.length) {
+                if (cancelled != null && cancelled.get()) {
+                    throw new IOException("Upload canceled by user");
+                }
                 int len = Math.min(chunkSize, payload.length - sent);
                 os.write(payload, sent, len);
                 sent += len;
@@ -353,14 +382,14 @@ public class IppClient {
                 conn = null;
                 String httpsUrl = "https://" + urlStr.substring("http://".length());
                 try {
-                    byte[] res = postIppWithUpgrade(printer, httpsUrl, payload, connectTimeout, readTimeout, false, progress);
+                    byte[] res = postIppWithUpgrade(printer, httpsUrl, payload, connectTimeout, readTimeout, false, progress, cancelled);
                     printer.ippUseTls = true;
                     return res;
                 } catch (IOException tlsOnSamePort) {
                     URL u = new URL(httpsUrl);
                     if (u.getPort() != 443) {
                         String altUrl = "https://" + u.getHost() + ":443" + u.getFile();
-                        byte[] res = postIppWithUpgrade(printer, altUrl, payload, connectTimeout, readTimeout, false, progress);
+                        byte[] res = postIppWithUpgrade(printer, altUrl, payload, connectTimeout, readTimeout, false, progress, cancelled);
                         printer.ippUseTls = true;
                         printer.ippPort = 443;
                         return res;
@@ -373,10 +402,13 @@ public class IppClient {
                 conn.disconnect();
                 conn = null;
                 if (loc != null && !loc.isEmpty()) {
-                    byte[] res = postIppWithUpgrade(printer, loc, payload, connectTimeout, readTimeout, false, progress);
-                    URL u = new URL(loc);
-                    printer.ippUseTls = "https".equalsIgnoreCase(u.getProtocol());
-                    if (u.getPort() > 0) printer.ippPort = u.getPort();
+                    if (!LanHttp.isSameHostRedirect(urlStr, loc)) {
+                        throw new IOException("Blocked redirect to different host: " + loc);
+                    }
+                    URL resolved = new URL(new URL(urlStr), loc);
+                    byte[] res = postIppWithUpgrade(printer, resolved.toString(), payload, connectTimeout, readTimeout, false, progress, cancelled);
+                    printer.ippUseTls = "https".equalsIgnoreCase(resolved.getProtocol());
+                    if (resolved.getPort() > 0) printer.ippPort = resolved.getPort();
                     return res;
                 }
             }

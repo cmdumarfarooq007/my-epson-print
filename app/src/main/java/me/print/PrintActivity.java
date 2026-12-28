@@ -52,6 +52,7 @@ public class PrintActivity extends AppCompatActivity {
     private int currentPdfPage = 0;
     private int pageFrom = 1;
     private int pageTo = 1;
+    private boolean rangeInitialized = false;
     private int copies = 1;
     private boolean pendingAutoPrint = false;
     private LocalPrefs.PrintSettings settings;
@@ -65,6 +66,7 @@ public class PrintActivity extends AppCompatActivity {
     private Button btnPrint;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService cancelExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private static final String[] PAPER_LABELS = new String[]{
@@ -101,6 +103,7 @@ public class PrintActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        me.print.net.LanHttp.init(this);
         setContentView(R.layout.activity_print);
 
         settings = LocalPrefs.loadPrintSettings(this);
@@ -381,8 +384,10 @@ public class PrintActivity extends AppCompatActivity {
                     pfd.close();
                     mainHandler.post(() -> {
                         imgPdfPreview.setImageBitmap(bmp);
-                        if (pageTo == 1 && pdfPageCount > 1 && pageFrom == 1) {
+                        if (!rangeInitialized && pdfPageCount >= 1) {
+                            pageFrom = 1;
                             pageTo = pdfPageCount;
+                            rangeInitialized = true;
                         }
                         txtThumbCount.setText((currentPdfPage + 1) + "/" + pdfPageCount);
                         boolean multi = pdfPageCount > 1;
@@ -412,6 +417,20 @@ public class PrintActivity extends AppCompatActivity {
             if ("All".equalsIgnoreCase(range)) return raw;
             List<Integer> selected = PrintHelper.parsePageRange(range, total);
             return PrintHelper.extractPdfPages(this, raw, selected);
+        } else if (photosPerPage > 1 && photoList.size() > 1) {
+            // Print ALL N-up sheets (chunks of 2 or 4 photos per sheet)
+            List<byte[]> sheetJpgs = new ArrayList<>();
+            int[] sz = printCanvas.getPageSizePts();
+            for (int start = 0; start < photoList.size(); start += photosPerPage) {
+                int end = Math.min(start + photosPerPage, photoList.size());
+                List<Bitmap> chunk = photoList.subList(start, end);
+                Bitmap sheet = PrintHelper.renderNupSheet(chunk, photosPerPage, sz[0], sz[1], settings.borderless, settings.grayscale);
+                sheet = PrintHelper.applyPhotoEffects(sheet, settings.autoCorrect, settings.sharpness, settings.printDate);
+                RectF full = new RectF(0, 0, sz[0], sz[1]);
+                sheetJpgs.add(PrintHelper.renderBitmapToJpegPlaced(sheet, sz[0], sz[1], full, true, settings.grayscale));
+                sheet.recycle();
+            }
+            return PrintHelper.mergeImagesToPdf(sheetJpgs);
         } else if (photosPerPage == 1 && photoList.size() > 1) {
             List<byte[]> jpgs = new ArrayList<>();
             int[] sz = printCanvas.getPageSizePts();
@@ -525,7 +544,7 @@ public class PrintActivity extends AppCompatActivity {
             final PrinterInfo p = printers.get(i);
             probePool.execute(() -> {
                 PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(p);
-                if (st.ok) LocalPrefs.savePrinter(this, p);
+                if (st.ok) LocalPrefs.updatePrinterMetadata(this, p);
                 String statusLabel;
                 if (!st.ok) {
                     statusLabel = "● Offline / Unreachable";
@@ -610,7 +629,8 @@ public class PrintActivity extends AppCompatActivity {
                     txtStage.setText("Cancelling job...");
                     int jid = activeJobId[0];
                     if (jid > 0) {
-                        executor.execute(() -> IppClient.cancelJob(targetPrinter, jid));
+                        // Separate executor so Cancel runs immediately even while upload/polling thread is busy
+                        cancelExecutor.execute(() -> IppClient.cancelJob(targetPrinter, jid));
                     }
                 })
                 .create();
@@ -640,10 +660,37 @@ public class PrintActivity extends AppCompatActivity {
         executor.execute(() -> {
             try {
                 IppClient.PrintResult res;
+                boolean confirmedCompleted = false;
+                boolean jobStateUnknown = false;
                 IppClient.UploadProgress up = p -> setProgress.accept(20 + (p * 45) / 100, "Uploading to printer...");
 
-                if (!isPdf && photosPerPage == 1 && photoList.size() > 1) {
-                    // Print EACH selected image on its OWN separate page!
+                if (!isPdf && photosPerPage > 1 && photoList.size() > 1) {
+                    // Print ALL sheets for 2-up and 4-up layouts
+                    res = new IppClient.PrintResult();
+                    int[] sz = printCanvas.getPageSizePts();
+                    int totalSheets = (photoList.size() + photosPerPage - 1) / photosPerPage;
+                    for (int sIdx = 0; sIdx < totalSheets; sIdx++) {
+                        if (cancelled.get()) break;
+                        int start = sIdx * photosPerPage;
+                        int end = Math.min(start + photosPerPage, photoList.size());
+                        final int curSheet = sIdx + 1;
+                        int basePct = 10 + (sIdx * 55) / totalSheets;
+                        setProgress.accept(basePct, "Printing sheet " + curSheet + " of " + totalSheets + "...");
+                        Bitmap sheet = PrintHelper.renderNupSheet(
+                                photoList.subList(start, end), photosPerPage, sz[0], sz[1], settings.borderless, settings.grayscale);
+                        sheet = PrintHelper.applyPhotoEffects(
+                                sheet, settings.autoCorrect, settings.sharpness, settings.printDate);
+                        RectF full = new RectF(0, 0, sz[0], sz[1]);
+                        byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(
+                                sheet, sz[0], sz[1], full, true, settings.grayscale);
+                        sheet.recycle();
+                        opts.documentFormat = "image/jpeg";
+                        opts.jobName = "Sheet " + curSheet + "/" + totalSheets;
+                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled);
+                        if (!res.ok) break;
+                    }
+                } else if (!isPdf && photosPerPage == 1 && photoList.size() > 1) {
+                    // Print EACH selected image on its OWN separate page
                     res = new IppClient.PrintResult();
                     int totalPhotos = photoList.size();
                     int[] sz = printCanvas.getPageSizePts();
@@ -666,7 +713,7 @@ public class PrintActivity extends AppCompatActivity {
                                 eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale);
                         opts.documentFormat = "image/jpeg";
                         opts.jobName = "Photo " + cur + "/" + totalPhotos;
-                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, null);
+                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled);
                         if (!res.ok) break;
                     }
                 } else if (!isPdf) {
@@ -676,12 +723,12 @@ public class PrintActivity extends AppCompatActivity {
                     RectF rect = printCanvas.getPhotoRectOnPdfPage(sz[0], sz[1]);
                     byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
                     opts.documentFormat = "image/jpeg";
-                    res = IppClient.printJob(targetPrinter, jpegBytes, opts, up);
+                    res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled);
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
                         setProgress.accept(15, "Retrying as PDF...");
                         byte[] pdfBytes = PrintHelper.renderBitmapToPdfPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
                         opts.documentFormat = "application/pdf";
-                        res = IppClient.printJob(targetPrinter, pdfBytes, opts, up);
+                        res = IppClient.printJob(targetPrinter, pdfBytes, opts, up, cancelled);
                     }
                 } else {
                     setProgress.accept(10, "Preparing PDF pages...");
@@ -694,61 +741,101 @@ public class PrintActivity extends AppCompatActivity {
                             : PrintHelper.extractPdfPages(this, pdfBytes, selectedPages);
 
                     opts.documentFormat = "application/pdf";
-                    res = IppClient.printJob(targetPrinter, jobPdf, opts, up);
+                    res = IppClient.printJob(targetPrinter, jobPdf, opts, up, cancelled);
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
-                        opts.documentFormat = "image/jpeg";
-                        opts.sides = "one-sided";
-                        int totalSel = selectedPages.size();
-                        for (int i = 0; i < totalSel; i++) {
-                            if (cancelled.get()) break;
-                            int pageIdx = selectedPages.get(i);
-                            final int num = i + 1;
-                            final int dispPage = pageIdx + 1;
-                            int basePct = 20 + (i * 55) / totalSel;
-                            setProgress.accept(basePct, "Sending page " + dispPage + " (" + num + "/" + totalSel + ")...");
-                            byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx);
-                            opts.jobName = "PDF Page " + dispPage;
-                            res = IppClient.printJob(targetPrinter, jpegPage, opts, null);
-                            if (!res.ok) break;
+                        // Warn before dropping 2-sided printing on image/jpeg fallback
+                        if (settings.duplexIdx != 0) {
+                            final AtomicBoolean allowOneSided = new AtomicBoolean(false);
+                            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                            mainHandler.post(() -> new MaterialAlertDialogBuilder(this)
+                                    .setTitle("2-Sided Printing Unavailable")
+                                    .setMessage("This printer rejected raw PDF format (0x040A). Printing pages as images will be ONE-SIDED only.\n\nContinue one-sided?")
+                                    .setPositiveButton("Continue One-Sided", (d1, w1) -> {
+                                        allowOneSided.set(true);
+                                        latch.countDown();
+                                    })
+                                    .setNegativeButton("Cancel", (d1, w1) -> {
+                                        cancelled.set(true);
+                                        latch.countDown();
+                                    })
+                                    .setOnCancelListener(d1 -> {
+                                        cancelled.set(true);
+                                        latch.countDown();
+                                    })
+                                    .show());
+                            try { latch.await(); } catch (InterruptedException ignored) {}
+                            if (!allowOneSided.get() || cancelled.get()) {
+                                cancelled.set(true);
+                            }
+                        }
+                        if (!cancelled.get()) {
+                            opts.documentFormat = "image/jpeg";
+                            opts.sides = "one-sided";
+                            int totalSel = selectedPages.size();
+                            for (int i = 0; i < totalSel; i++) {
+                                if (cancelled.get()) break;
+                                int pageIdx = selectedPages.get(i);
+                                final int num = i + 1;
+                                final int dispPage = pageIdx + 1;
+                                int basePct = 20 + (i * 55) / totalSel;
+                                setProgress.accept(basePct, "Sending page " + dispPage + " (" + num + "/" + totalSel + ")...");
+                                byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx);
+                                opts.jobName = "PDF Page " + dispPage;
+                                res = IppClient.printJob(targetPrinter, jpegPage, opts, up, cancelled);
+                                if (!res.ok) break;
+                            }
                         }
                     }
                 }
 
-                if (res.ok && res.jobId > 0 && !cancelled.get()) {
-                    activeJobId[0] = res.jobId;
-                    LocalPrefs.savePrinter(this, targetPrinter);
-                    // Poll job-state until terminal so printer finishes & releases cleanly (65% -> 98%)
-                    int pollPct = 68;
-                    for (int attempt = 0; attempt < 30 && !cancelled.get(); attempt++) {
-                        int st = IppClient.getJobState(targetPrinter, res.jobId);
-                        if (st == IppClient.JOB_STATE_COMPLETED) {
-                            setProgress.accept(100, "Print complete!");
-                            break;
-                        } else if (st == IppClient.JOB_STATE_CANCELED || st == IppClient.JOB_STATE_ABORTED) {
-                            setProgress.accept(100, "Print job stopped.");
-                            break;
-                        } else if (st == -1 && attempt >= 2) {
-                            // Some Epson firmware purges job history immediately when done
-                            setProgress.accept(100, "Print sent & released!");
-                            break;
+                if (res.ok && !cancelled.get()) {
+                    LocalPrefs.updatePrinterMetadata(this, targetPrinter);
+                    if (res.jobId > 0) {
+                        activeJobId[0] = res.jobId;
+                        int pollPct = 68;
+                        for (int attempt = 0; attempt < 30 && !cancelled.get(); attempt++) {
+                            int st = IppClient.getJobState(targetPrinter, res.jobId);
+                            if (st == IppClient.JOB_STATE_COMPLETED) {
+                                confirmedCompleted = true;
+                                setProgress.accept(100, "Print complete!");
+                                break;
+                            } else if (st == IppClient.JOB_STATE_CANCELED || st == IppClient.JOB_STATE_ABORTED) {
+                                cancelled.set(true);
+                                setProgress.accept(100, "Print job stopped.");
+                                break;
+                            } else if (st == -1) {
+                                jobStateUnknown = true;
+                                break;
+                            }
+                            pollPct = Math.min(95, pollPct + 3);
+                            setProgress.accept(pollPct, "Printing on " + targetPrinter.getDisplayModel() + "...");
+                            try { Thread.sleep(1500); } catch (InterruptedException ignored) { break; }
                         }
-                        pollPct = Math.min(95, pollPct + 3);
-                        setProgress.accept(pollPct, "Printing on " + targetPrinter.getDisplayModel() + "...");
-                        try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+                    } else {
+                        jobStateUnknown = true;
                     }
                 }
 
                 final IppClient.PrintResult finalRes = res;
+                final boolean finalCompleted = confirmedCompleted;
+                final boolean finalUnknown = jobStateUnknown;
                 mainHandler.post(() -> {
                     btnPrint.setEnabled(true);
                     if (progressDlg.isShowing()) {
                         try { progressDlg.dismiss(); } catch (Exception ignored) {}
                     }
                     if (cancelled.get()) {
-                        txtPrintStatus.setText("Print job cancelled");
-                    } else if (finalRes.ok) {
+                        txtPrintStatus.setText("Print job canceled");
+                        Toast.makeText(this, "Print job canceled", Toast.LENGTH_SHORT).show();
+                    } else if (finalRes.ok && finalCompleted) {
                         txtPrintStatus.setText("100% · ✓ Print complete!");
-                        Toast.makeText(this, "Print complete (100%)", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Print complete!", Toast.LENGTH_SHORT).show();
+                    } else if (finalRes.ok && finalUnknown) {
+                        txtPrintStatus.setText("Job sent (completion not confirmed by printer)");
+                        Toast.makeText(this, "Job sent — check printer display", Toast.LENGTH_LONG).show();
+                    } else if (finalRes.ok) {
+                        txtPrintStatus.setText("Job submitted — still printing on device");
+                        Toast.makeText(this, "Job still processing on printer", Toast.LENGTH_LONG).show();
                     } else {
                         txtPrintStatus.setText("✗ " + finalRes.message);
                         showPrinterErrorDialog(finalRes);
@@ -779,6 +866,7 @@ public class PrintActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         executor.shutdownNow();
+        cancelExecutor.shutdownNow();
         for (Bitmap t : thumbCache) {
             if (t != null && !t.isRecycled()) t.recycle();
         }

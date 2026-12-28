@@ -69,6 +69,7 @@ public class ScanActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        me.print.net.LanHttp.init(this);
         setContentView(R.layout.activity_scan);
 
         printer = (PrinterInfo) getIntent().getSerializableExtra("printer");
@@ -139,7 +140,7 @@ public class ScanActivity extends AppCompatActivity {
                             scanProgressBar.setProgress(pct);
                             txtScanStatus.setText(pct + "% · " + stage);
                         }));
-                LocalPrefs.savePrinter(this, printer);
+                LocalPrefs.updatePrinterMetadata(this, printer);
 
                 boolean saveAsPdf = asPdf || pages.size() > 1;
                 byte[] outputBytes = (pages.size() > 1 && !asPdf)

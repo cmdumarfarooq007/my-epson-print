@@ -9,6 +9,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class LocalPrefs {
+    private static final Object LOCK = new Object();
+
     private static final String PREFS = "my_epson_print_prefs";
     private static final String KEY_PRINTERS_JSON = "saved_printers_json";
     private static final String KEY_ACTIVE_HOST = "active_printer_host";
@@ -37,12 +39,11 @@ public class LocalPrefs {
     private static final String KEY_SET_AUTO_CORRECT = "set_auto_correct";
     private static final String KEY_SET_SHARPNESS = "set_sharpness";
 
-    // Saved scan settings keys
+    // Saved scan settings keys (unused Gamma removed)
     private static final String KEY_SCAN_SOURCE = "scan_source";
     private static final String KEY_SCAN_SIZE = "scan_size";
     private static final String KEY_SCAN_COLOR = "scan_color";
     private static final String KEY_SCAN_DPI = "scan_dpi";
-    private static final String KEY_SCAN_GAMMA = "scan_gamma";
     private static final String KEY_SCAN_FORMAT = "scan_format";
 
     public static class ScanSettings {
@@ -50,31 +51,32 @@ public class LocalPrefs {
         public int sizeIdx = 0;   // 0=A4, 1=Letter
         public int colorIdx = 0;  // 0=Color, 1=Grayscale, 2=B&W
         public int dpiIdx = 0;    // 0=150dpi, 1=300dpi, 2=600dpi
-        public int gammaIdx = 1;  // 0=1.0, 1=1.8, 2=2.2
         public int formatIdx = 0; // 0=JPEG, 1=PDF
     }
 
     public static void saveScanSettings(Context ctx, ScanSettings s) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putInt(KEY_SCAN_SOURCE, s.sourceIdx)
-                .putInt(KEY_SCAN_SIZE, s.sizeIdx)
-                .putInt(KEY_SCAN_COLOR, s.colorIdx)
-                .putInt(KEY_SCAN_DPI, s.dpiIdx)
-                .putInt(KEY_SCAN_GAMMA, s.gammaIdx)
-                .putInt(KEY_SCAN_FORMAT, s.formatIdx)
-                .apply();
+        synchronized (LOCK) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putInt(KEY_SCAN_SOURCE, s.sourceIdx)
+                    .putInt(KEY_SCAN_SIZE, s.sizeIdx)
+                    .putInt(KEY_SCAN_COLOR, s.colorIdx)
+                    .putInt(KEY_SCAN_DPI, s.dpiIdx)
+                    .putInt(KEY_SCAN_FORMAT, s.formatIdx)
+                    .apply();
+        }
     }
 
     public static ScanSettings loadScanSettings(Context ctx) {
-        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        ScanSettings s = new ScanSettings();
-        s.sourceIdx = sp.getInt(KEY_SCAN_SOURCE, 0);
-        s.sizeIdx = sp.getInt(KEY_SCAN_SIZE, 0);
-        s.colorIdx = sp.getInt(KEY_SCAN_COLOR, 0);
-        s.dpiIdx = sp.getInt(KEY_SCAN_DPI, 0);
-        s.gammaIdx = sp.getInt(KEY_SCAN_GAMMA, 1);
-        s.formatIdx = sp.getInt(KEY_SCAN_FORMAT, 0);
-        return s;
+        synchronized (LOCK) {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            ScanSettings s = new ScanSettings();
+            s.sourceIdx = sp.getInt(KEY_SCAN_SOURCE, 0);
+            s.sizeIdx = sp.getInt(KEY_SCAN_SIZE, 0);
+            s.colorIdx = sp.getInt(KEY_SCAN_COLOR, 0);
+            s.dpiIdx = sp.getInt(KEY_SCAN_DPI, 0);
+            s.formatIdx = sp.getInt(KEY_SCAN_FORMAT, 0);
+            return s;
+        }
     }
 
     public static class PrintSettings {
@@ -92,39 +94,49 @@ public class LocalPrefs {
     }
 
     public static void savePrintSettings(Context ctx, PrintSettings s) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putInt(KEY_SET_PAPER, s.paper)
-                .putBoolean(KEY_SET_BORDERLESS, s.borderless)
-                .putBoolean(KEY_SET_GRAYSCALE, s.grayscale)
-                .putInt(KEY_SET_QUALITY, s.qualityIdx)
-                .putInt(KEY_SET_DUPLEX, s.duplexIdx)
-                .putBoolean(KEY_SET_SYSTEM_PRINT, s.useSystemPrint)
-                .putInt(KEY_SET_MEDIA_TYPE, s.mediaTypeIdx)
-                .putInt(KEY_SET_PAPER_SOURCE, s.paperSourceIdx)
-                .putBoolean(KEY_SET_PRINT_DATE, s.printDate)
-                .putBoolean(KEY_SET_AUTO_CORRECT, s.autoCorrect)
-                .putBoolean(KEY_SET_SHARPNESS, s.sharpness)
-                .apply();
+        synchronized (LOCK) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putInt(KEY_SET_PAPER, s.paper)
+                    .putBoolean(KEY_SET_BORDERLESS, s.borderless)
+                    .putBoolean(KEY_SET_GRAYSCALE, s.grayscale)
+                    .putInt(KEY_SET_QUALITY, s.qualityIdx)
+                    .putInt(KEY_SET_DUPLEX, s.duplexIdx)
+                    .putBoolean(KEY_SET_SYSTEM_PRINT, s.useSystemPrint)
+                    .putInt(KEY_SET_MEDIA_TYPE, s.mediaTypeIdx)
+                    .putInt(KEY_SET_PAPER_SOURCE, s.paperSourceIdx)
+                    .putBoolean(KEY_SET_PRINT_DATE, s.printDate)
+                    .putBoolean(KEY_SET_AUTO_CORRECT, s.autoCorrect)
+                    .putBoolean(KEY_SET_SHARPNESS, s.sharpness)
+                    .apply();
+        }
     }
 
     public static PrintSettings loadPrintSettings(Context ctx) {
-        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        PrintSettings s = new PrintSettings();
-        s.paper = sp.getInt(KEY_SET_PAPER, 0);
-        s.borderless = sp.getBoolean(KEY_SET_BORDERLESS, false);
-        s.grayscale = sp.getBoolean(KEY_SET_GRAYSCALE, false);
-        s.qualityIdx = sp.getInt(KEY_SET_QUALITY, 1);
-        s.duplexIdx = sp.getInt(KEY_SET_DUPLEX, 0);
-        s.useSystemPrint = sp.getBoolean(KEY_SET_SYSTEM_PRINT, false);
-        s.mediaTypeIdx = sp.getInt(KEY_SET_MEDIA_TYPE, 0);
-        s.paperSourceIdx = sp.getInt(KEY_SET_PAPER_SOURCE, 0);
-        s.printDate = sp.getBoolean(KEY_SET_PRINT_DATE, false);
-        s.autoCorrect = sp.getBoolean(KEY_SET_AUTO_CORRECT, false);
-        s.sharpness = sp.getBoolean(KEY_SET_SHARPNESS, false);
-        return s;
+        synchronized (LOCK) {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            PrintSettings s = new PrintSettings();
+            s.paper = sp.getInt(KEY_SET_PAPER, 0);
+            s.borderless = sp.getBoolean(KEY_SET_BORDERLESS, false);
+            s.grayscale = sp.getBoolean(KEY_SET_GRAYSCALE, false);
+            s.qualityIdx = sp.getInt(KEY_SET_QUALITY, 1);
+            s.duplexIdx = sp.getInt(KEY_SET_DUPLEX, 0);
+            s.useSystemPrint = sp.getBoolean(KEY_SET_SYSTEM_PRINT, false);
+            s.mediaTypeIdx = sp.getInt(KEY_SET_MEDIA_TYPE, 0);
+            s.paperSourceIdx = sp.getInt(KEY_SET_PAPER_SOURCE, 0);
+            s.printDate = sp.getBoolean(KEY_SET_PRINT_DATE, false);
+            s.autoCorrect = sp.getBoolean(KEY_SET_AUTO_CORRECT, false);
+            s.sharpness = sp.getBoolean(KEY_SET_SHARPNESS, false);
+            return s;
+        }
     }
 
     public static List<PrinterInfo> loadAllPrinters(Context ctx) {
+        synchronized (LOCK) {
+            return loadAllPrintersLocked(ctx);
+        }
+    }
+
+    private static List<PrinterInfo> loadAllPrintersLocked(Context ctx) {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         List<PrinterInfo> list = new ArrayList<>();
         String json = sp.getString(KEY_PRINTERS_JSON, null);
@@ -137,7 +149,6 @@ public class LocalPrefs {
                 }
             } catch (Exception ignored) {}
         }
-        // Migrate legacy single printer if list is empty
         if (list.isEmpty()) {
             String legacyHost = sp.getString(KEY_HOST, null);
             if (legacyHost != null && !legacyHost.trim().isEmpty()) {
@@ -158,34 +169,72 @@ public class LocalPrefs {
         return list;
     }
 
+    /**
+     * Saves or updates a printer AND sets it as the active printer.
+     * Use updatePrinterMetadata() from background status checks so active printer never changes.
+     */
     public static void savePrinter(Context ctx, PrinterInfo info) {
         if (info == null || info.host == null || info.host.trim().isEmpty()) return;
-        info.isSaved = true;
-        List<PrinterInfo> all = loadAllPrinters(ctx);
-        boolean replaced = false;
-        for (int i = 0; i < all.size(); i++) {
-            if (info.host.equalsIgnoreCase(all.get(i).host)) {
-                all.set(i, info);
-                replaced = true;
-                break;
+        synchronized (LOCK) {
+            info.isSaved = true;
+            List<PrinterInfo> all = loadAllPrintersLocked(ctx);
+            boolean replaced = false;
+            for (int i = 0; i < all.size(); i++) {
+                if (info.host.equalsIgnoreCase(all.get(i).host)) {
+                    all.set(i, info);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                all.add(info);
+            }
+            persistListLocked(ctx, all, info.host);
+        }
+    }
+
+    /**
+     * Thread-safe metadata update (TLS flags, ports) that NEVER changes the active printer.
+     */
+    public static void updatePrinterMetadata(Context ctx, PrinterInfo info) {
+        if (info == null || info.host == null || info.host.trim().isEmpty()) return;
+        synchronized (LOCK) {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String currentActive = sp.getString(KEY_ACTIVE_HOST, sp.getString(KEY_HOST, null));
+            List<PrinterInfo> all = loadAllPrintersLocked(ctx);
+            boolean updated = false;
+            for (int i = 0; i < all.size(); i++) {
+                PrinterInfo existing = all.get(i);
+                if (info.host.equalsIgnoreCase(existing.host)) {
+                    existing.ippPort = info.ippPort;
+                    existing.ippPath = info.ippPath;
+                    existing.ippUseTls = info.ippUseTls;
+                    existing.esclPort = info.esclPort;
+                    existing.esclPath = info.esclPath;
+                    existing.esclUseTls = info.esclUseTls;
+                    updated = true;
+                    break;
+                }
+            }
+            if (updated) {
+                persistListLocked(ctx, all, currentActive);
             }
         }
-        if (!replaced) {
-            all.add(info);
-        }
-        persistList(ctx, all, info.host);
     }
 
     public static void deletePrinter(Context ctx, String host) {
         if (host == null) return;
-        List<PrinterInfo> all = loadAllPrinters(ctx);
-        all.removeIf(p -> host.equalsIgnoreCase(p.host));
-        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String active = sp.getString(KEY_ACTIVE_HOST, null);
-        if (host.equalsIgnoreCase(active)) {
-            active = all.isEmpty() ? null : all.get(0).host;
+        synchronized (LOCK) {
+            List<PrinterInfo> all = loadAllPrintersLocked(ctx);
+            all.removeIf(p -> host.equalsIgnoreCase(p.host));
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String active = sp.getString(KEY_ACTIVE_HOST, null);
+            if (host.equalsIgnoreCase(active)) {
+                active = all.isEmpty() ? null : all.get(0).host;
+            }
+            persistListLocked(ctx, all, active);
         }
-        persistList(ctx, all, active);
+        LanHttp.clearPinForHost(ctx, host);
     }
 
     public static void setActivePrinter(Context ctx, PrinterInfo info) {
@@ -193,27 +242,31 @@ public class LocalPrefs {
     }
 
     public static PrinterInfo loadPrinter(Context ctx) {
-        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        List<PrinterInfo> all = loadAllPrinters(ctx);
-        if (all.isEmpty()) return null;
-        String activeHost = sp.getString(KEY_ACTIVE_HOST, sp.getString(KEY_HOST, null));
-        if (activeHost != null) {
-            for (PrinterInfo p : all) {
-                if (activeHost.equalsIgnoreCase(p.host)) return p;
+        synchronized (LOCK) {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            List<PrinterInfo> all = loadAllPrintersLocked(ctx);
+            if (all.isEmpty()) return null;
+            String activeHost = sp.getString(KEY_ACTIVE_HOST, sp.getString(KEY_HOST, null));
+            if (activeHost != null) {
+                for (PrinterInfo p : all) {
+                    if (activeHost.equalsIgnoreCase(p.host)) return p;
+                }
             }
+            return all.get(0);
         }
-        return all.get(0);
     }
 
     public static void clearPrinter(Context ctx) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .remove(KEY_PRINTERS_JSON)
-                .remove(KEY_ACTIVE_HOST)
-                .remove(KEY_HOST)
-                .apply();
+        synchronized (LOCK) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .remove(KEY_PRINTERS_JSON)
+                    .remove(KEY_ACTIVE_HOST)
+                    .remove(KEY_HOST)
+                    .apply();
+        }
     }
 
-    private static void persistList(Context ctx, List<PrinterInfo> list, String activeHost) {
+    private static void persistListLocked(Context ctx, List<PrinterInfo> list, String activeHost) {
         JSONArray arr = new JSONArray();
         for (PrinterInfo p : list) {
             arr.put(toJson(p));
@@ -242,7 +295,8 @@ public class LocalPrefs {
             o.put("supportsScan", p.supportsScan);
             o.put("supportsPrint", p.supportsPrint);
             o.put("wifiSsid", p.wifiSsid == null ? "" : p.wifiSsid);
-            o.put("wifiPassword", p.wifiPassword == null ? "" : p.wifiPassword);
+            // Encrypt Wi-Fi Direct password with Android Keystore AES-256-GCM
+            o.put("wifiPassword", KeystoreCrypto.encrypt(p.wifiPassword));
         } catch (Exception ignored) {}
         return o;
     }
@@ -262,7 +316,7 @@ public class LocalPrefs {
         p.supportsScan = o.optBoolean("supportsScan", true);
         p.supportsPrint = o.optBoolean("supportsPrint", true);
         p.wifiSsid = o.optString("wifiSsid", "");
-        p.wifiPassword = o.optString("wifiPassword", "");
+        p.wifiPassword = KeystoreCrypto.decrypt(o.optString("wifiPassword", ""));
         p.isSaved = true;
         return p;
     }

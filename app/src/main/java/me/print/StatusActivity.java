@@ -32,6 +32,7 @@ public class StatusActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        me.print.net.LanHttp.init(this);
         setContentView(R.layout.activity_status);
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
@@ -70,7 +71,7 @@ public class StatusActivity extends AppCompatActivity {
         executor.execute(() -> {
             PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(printer);
             if (st.ok) {
-                LocalPrefs.savePrinter(this, printer);
+                LocalPrefs.updatePrinterMetadata(this, printer);
             }
             mainHandler.post(() -> {
                 if (isFinishing()) return;

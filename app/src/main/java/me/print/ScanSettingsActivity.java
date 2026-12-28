@@ -18,7 +18,6 @@ public class ScanSettingsActivity extends AppCompatActivity {
     private static final String[] SIZE_LABELS = new String[]{"A4", "Letter"};
     private static final String[] COLOR_LABELS = new String[]{"Color", "Grayscale", "Black & White"};
     private static final String[] DPI_LABELS = new String[]{"150dpi", "300dpi", "600dpi"};
-    private static final String[] GAMMA_LABELS = new String[]{"1.0", "1.8", "2.2"};
     private static final String[] FORMAT_LABELS = new String[]{"JPEG", "PDF"};
 
     private LinearLayout list;
@@ -93,11 +92,7 @@ public class ScanSettingsActivity extends AppCompatActivity {
 
         addGap();
 
-        // 6. Gamma
-        addRow("Gamma", GAMMA_LABELS[settings.gammaIdx], v ->
-                pick("Gamma", GAMMA_LABELS, settings.gammaIdx, w -> settings.gammaIdx = w));
-
-        // 7. Format
+        // 6. Format (unused Gamma removed)
         addRow("Format", FORMAT_LABELS[settings.formatIdx], v ->
                 pick("Format", FORMAT_LABELS, settings.formatIdx, w -> settings.formatIdx = w));
     }

@@ -52,6 +52,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        me.print.net.LanHttp.init(this);
         setContentView(R.layout.activity_main);
 
         txtPrinterName = findViewById(R.id.txtPrinterName);
@@ -143,8 +144,8 @@ public class MainActivity extends AppCompatActivity {
         executor.execute(() -> {
             PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(p);
             if (st.ok) {
-                // Persist any HTTP 426 -> IPPS/HTTPS upgrade
-                LocalPrefs.savePrinter(this, p);
+                // Persist IPPS/TLS metadata WITHOUT changing the active printer
+                LocalPrefs.updatePrinterMetadata(this, p);
             }
             mainHandler.post(() -> {
                 if (isFinishing() || !st.ok || st.inkLevels.isEmpty()) return;
