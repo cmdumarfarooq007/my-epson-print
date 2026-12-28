@@ -254,6 +254,52 @@ public class PrintHelper {
         }
     }
 
+    public static byte[] extractPdfPages(Context ctx, byte[] pdfBytes, java.util.List<Integer> pageIndices) throws IOException {
+        java.io.File tmp = java.io.File.createTempFile("ipp_slice_", ".pdf", ctx.getCacheDir());
+        try {
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(pdfBytes);
+            }
+            ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
+            android.graphics.pdf.PdfRenderer renderer = new android.graphics.pdf.PdfRenderer(pfd);
+            PdfDocument outDoc = new PdfDocument();
+            int total = renderer.getPageCount();
+            int outNum = 1;
+            for (int idx : pageIndices) {
+                if (idx < 0 || idx >= total) continue;
+                android.graphics.pdf.PdfRenderer.Page page = renderer.openPage(idx);
+                int pwPts = page.getWidth();
+                int phPts = page.getHeight();
+                // Render at 2x for crisp text/diagrams
+                Bitmap bmp = Bitmap.createBitmap(
+                        Math.max(100, pwPts * 2),
+                        Math.max(100, phPts * 2),
+                        Bitmap.Config.ARGB_8888);
+                bmp.eraseColor(Color.WHITE);
+                page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                page.close();
+
+                PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pwPts, phPts, outNum++).create();
+                PdfDocument.Page outPage = outDoc.startPage(info);
+                Canvas c = outPage.getCanvas();
+                c.drawColor(Color.WHITE);
+                c.drawBitmap(bmp, null, new RectF(0, 0, pwPts, phPts), new Paint(Paint.FILTER_BITMAP_FLAG));
+                outDoc.finishPage(outPage);
+                bmp.recycle();
+            }
+            renderer.close();
+            pfd.close();
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            outDoc.writeTo(out);
+            outDoc.close();
+            return out.toByteArray();
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+    }
+
     public static byte[] renderPdfBytesToJpeg(Context ctx, byte[] pdfBytes, int pageIndex) throws IOException {
         java.io.File tmp = java.io.File.createTempFile("ipp_pdf_", ".pdf", ctx.getCacheDir());
         try {

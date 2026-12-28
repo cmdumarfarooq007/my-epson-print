@@ -64,6 +64,7 @@ public class PrintActivity extends AppCompatActivity {
     private ImageView imgPdfPreview;
     private View layoutPdfPager;
     private TextView txtPaperBadge, txtPrintStatus, txtPageCounter;
+    private EditText edtPageFrom, edtPageTo;
     private MaterialButton btnAddPhoto, btnReset, btnRotatePhoto, btnFill, btnPrint;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -107,6 +108,8 @@ public class PrintActivity extends AppCompatActivity {
         txtPaperBadge = findViewById(R.id.txtPaperBadge);
         txtPrintStatus = findViewById(R.id.txtPrintStatus);
         txtPageCounter = findViewById(R.id.txtPageCounter);
+        edtPageFrom = findViewById(R.id.edtPageFrom);
+        edtPageTo = findViewById(R.id.edtPageTo);
         btnAddPhoto = findViewById(R.id.btnAddPhoto);
         btnReset = findViewById(R.id.btnReset);
         btnRotatePhoto = findViewById(R.id.btnRotatePhoto);
@@ -300,6 +303,10 @@ public class PrintActivity extends AppCompatActivity {
                     mainHandler.post(() -> {
                         imgPdfPreview.setImageBitmap(bmp);
                         txtPageCounter.setText((currentPdfPage + 1) + " / " + pdfPageCount);
+                        if (pdfPageCount > 1 && "All".equalsIgnoreCase(pageRangeSpec)) {
+                            edtPageFrom.setText("1");
+                            edtPageTo.setText(String.valueOf(pdfPageCount));
+                        }
                         layoutPdfPager.setVisibility(pdfPageCount > 1 ? View.VISIBLE : View.GONE);
                         txtPrintStatus.setText("PDF · Pages: " + pageRangeSpec + " (" + pdfPageCount + " total)");
                     });
@@ -381,11 +388,22 @@ public class PrintActivity extends AppCompatActivity {
                         .setPositiveButton("Apply", (d1, w) -> {
                             String raw = edt.getText().toString().trim();
                             pageRangeSpec = raw.isEmpty() ? "All" : raw;
+                            if (edtPageFrom != null && edtPageTo != null && !"All".equalsIgnoreCase(pageRangeSpec)) {
+                                List<Integer> sel = PrintHelper.parsePageRange(pageRangeSpec, pdfPageCount);
+                                if (!sel.isEmpty()) {
+                                    edtPageFrom.setText(String.valueOf(sel.get(0) + 1));
+                                    edtPageTo.setText(String.valueOf(sel.get(sel.size() - 1) + 1));
+                                }
+                            }
                             txtPrintStatus.setText("PDF · Pages: " + pageRangeSpec + " (" + pdfPageCount + " total)");
                             reopenSettings();
                         })
                         .setNegativeButton("All Pages", (d1, w) -> {
                             pageRangeSpec = "All";
+                            if (edtPageFrom != null && edtPageTo != null) {
+                                edtPageFrom.setText("1");
+                                edtPageTo.setText(String.valueOf(pdfPageCount));
+                            }
                             txtPrintStatus.setText("PDF · Pages: All (" + pdfPageCount + " total)");
                             reopenSettings();
                         })
@@ -520,9 +538,32 @@ public class PrintActivity extends AppCompatActivity {
         parent.addView(line, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1));
     }
 
+    private String resolveActivePageRange(int totalPages) {
+        if (!isPdf || totalPages <= 1) return "All";
+        if (edtPageFrom != null && edtPageTo != null && layoutPdfPager.getVisibility() == View.VISIBLE) {
+            try {
+                String fs = edtPageFrom.getText().toString().trim();
+                String ts = edtPageTo.getText().toString().trim();
+                if (!fs.isEmpty() && !ts.isEmpty()) {
+                    int f = Math.max(1, Math.min(totalPages, Integer.parseInt(fs)));
+                    int t = Math.max(1, Math.min(totalPages, Integer.parseInt(ts)));
+                    if (f > t) { int tmp = f; f = t; t = tmp; }
+                    if (f == 1 && t == totalPages) return "All";
+                    return f + "-" + t;
+                }
+            } catch (Exception ignored) {}
+        }
+        return pageRangeSpec;
+    }
+
     private byte[] preparePdfBytes() throws Exception {
         if (isPdf) {
-            return PrintHelper.readUriBytes(this, fileUri);
+            byte[] raw = PrintHelper.readUriBytes(this, fileUri);
+            int total = Math.max(1, PrintHelper.getPdfPageCount(this, raw));
+            String range = resolveActivePageRange(total);
+            if ("All".equalsIgnoreCase(range)) return raw;
+            List<Integer> selected = PrintHelper.parsePageRange(range, total);
+            return PrintHelper.extractPdfPages(this, raw, selected);
         } else {
             Bitmap bmp = printCanvas.getBitmap() != null ? printCanvas.getBitmap() : PrintHelper.decodeBitmap(this, fileUri, 3000);
             int[] sz = printCanvas.getPageSizePts();
@@ -583,15 +624,14 @@ public class PrintActivity extends AppCompatActivity {
                 } else {
                     byte[] pdfBytes = PrintHelper.readUriBytes(this, fileUri);
                     int total = Math.max(1, PrintHelper.getPdfPageCount(this, pdfBytes));
-                    List<Integer> selectedPages = PrintHelper.parsePageRange(pageRangeSpec, total);
-                    if ("All".equalsIgnoreCase(pageRangeSpec.trim())) {
-                        opts.documentFormat = "application/pdf";
-                        res = IppClient.printJob(printer, pdfBytes, opts);
-                    } else {
-                        res = new IppClient.PrintResult();
-                        res.ippStatus = IppClient.IPP_FORMAT_NOT_SUPPORTED;
-                        res.ok = false;
-                    }
+                    String activeRange = resolveActivePageRange(total);
+                    List<Integer> selectedPages = PrintHelper.parsePageRange(activeRange, total);
+                    byte[] jobPdf = "All".equalsIgnoreCase(activeRange)
+                            ? pdfBytes
+                            : PrintHelper.extractPdfPages(this, pdfBytes, selectedPages);
+
+                    opts.documentFormat = "application/pdf";
+                    res = IppClient.printJob(printer, jobPdf, opts);
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED) {
                         opts.documentFormat = "image/jpeg";
                         opts.sides = "one-sided";
