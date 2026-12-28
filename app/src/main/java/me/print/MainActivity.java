@@ -27,6 +27,7 @@ import me.print.model.PrinterInfo;
 import me.print.net.IppClient;
 import me.print.net.LocalPrefs;
 import me.print.net.PrinterDiscovery;
+import me.print.net.PrinterWifiHelper;
 
 public class MainActivity extends AppCompatActivity {
     private TextView txtPrinterName, txtPrinterSub, txtPrinterBadge;
@@ -208,6 +209,39 @@ public class MainActivity extends AppCompatActivity {
         return name.length() > 4 ? name.substring(0, 4) : name;
     }
 
+    private void selectAndConnectPrinter(PrinterInfo target) {
+        currentPrinter = target;
+        LocalPrefs.savePrinter(this, target);
+        renderPrinterHeader();
+
+        if (target.wifiSsid != null && !target.wifiSsid.trim().isEmpty()) {
+            txtPrinterSub.setText("Connecting to Wi-Fi " + target.wifiSsid + "...");
+            PrinterWifiHelper.connect(this, target.wifiSsid, target.wifiPassword, new PrinterWifiHelper.Callback() {
+                @Override
+                public void onConnected() {
+                    if (isFinishing()) return;
+                    renderPrinterHeader();
+                    refreshMiniInkStatus();
+                    Toast.makeText(MainActivity.this,
+                            "Connected to " + target.getDisplayModel(), Toast.LENGTH_SHORT).show();
+                }
+
+                @Override
+                public void onUnavailable(String reason) {
+                    if (isFinishing()) return;
+                    renderPrinterHeader();
+                    Toast.makeText(MainActivity.this,
+                            reason + " (trying current Wi-Fi...)", Toast.LENGTH_LONG).show();
+                    refreshMiniInkStatus();
+                }
+            });
+        } else {
+            PrinterWifiHelper.release(this);
+            refreshMiniInkStatus();
+            Toast.makeText(this, "Switched to " + target.getDisplayModel(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void showDiscoveryDialog() {
         List<PrinterInfo> combined = new ArrayList<>(LocalPrefs.loadAllPrinters(this));
         List<String> labels = new ArrayList<>();
@@ -216,9 +250,12 @@ public class MainActivity extends AppCompatActivity {
             for (PrinterInfo p : combined) {
                 String tag = (currentPrinter != null && p.host.equalsIgnoreCase(currentPrinter.host))
                         ? "  [Active]" : (p.isSaved ? "  [Saved]" : "  [Found]");
+                String wifiTag = (p.wifiSsid != null && !p.wifiSsid.isEmpty())
+                        ? ("\nWi-Fi: " + p.wifiSsid) : "";
                 labels.add(p.getDisplayModel() + tag + "\n" + p.host
                         + (p.supportsScan ? "  ·  Print + Scan" : "  ·  Print")
-                        + (p.ippUseTls ? "  ·  IPPS" : ""));
+                        + (p.ippUseTls ? "  ·  IPPS" : "")
+                        + wifiTag);
             }
             if (labels.isEmpty()) {
                 labels.add("Scanning Wi-Fi for Epson printers...");
@@ -226,32 +263,39 @@ public class MainActivity extends AppCompatActivity {
         };
         rebuildLabels.run();
 
+        View dialogView = getLayoutInflater().inflate(R.layout.dialog_printers, null);
+        android.widget.ListView listView = dialogView.findViewById(R.id.listPrinters);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 this, android.R.layout.simple_list_item_1, labels);
+        listView.setAdapter(adapter);
 
         AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle("Printers (Tap to switch)")
-                .setAdapter(adapter, (d, which) -> {
-                    if (which >= 0 && which < combined.size()) {
-                        discovery.stop();
-                        currentPrinter = combined.get(which);
-                        LocalPrefs.savePrinter(this, currentPrinter);
-                        renderPrinterHeader();
-                        refreshMiniInkStatus();
-                        Toast.makeText(this, "Switched to " + currentPrinter.getDisplayModel(), Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNeutralButton("Enter IP", (d, w) -> {
-                    discovery.stop();
-                    showManualIpDialog();
-                })
-                .setPositiveButton("Manage Saved", (d, w) -> {
-                    discovery.stop();
-                    showManageSavedDialog();
-                })
-                .setNegativeButton("Close", (d, w) -> discovery.stop())
+                .setView(dialogView)
                 .setOnCancelListener(d -> discovery.stop())
                 .create();
+
+        listView.setOnItemClickListener((parent, view, which, id) -> {
+            if (which >= 0 && which < combined.size()) {
+                discovery.stop();
+                dialog.dismiss();
+                selectAndConnectPrinter(combined.get(which));
+            }
+        });
+
+        dialogView.findViewById(R.id.btnDlgEnterIp).setOnClickListener(v -> {
+            discovery.stop();
+            dialog.dismiss();
+            showManualIpDialog(null);
+        });
+        dialogView.findViewById(R.id.btnDlgManage).setOnClickListener(v -> {
+            discovery.stop();
+            dialog.dismiss();
+            showManageSavedDialog();
+        });
+        dialogView.findViewById(R.id.btnDlgClose).setOnClickListener(v -> {
+            discovery.stop();
+            dialog.dismiss();
+        });
 
         dialog.show();
 
@@ -261,8 +305,11 @@ public class MainActivity extends AppCompatActivity {
                 for (PrinterInfo np : printers) {
                     boolean merged = false;
                     for (int i = 0; i < combined.size(); i++) {
-                        if (combined.get(i).host.equalsIgnoreCase(np.host)) {
-                            np.isSaved = combined.get(i).isSaved;
+                        PrinterInfo existing = combined.get(i);
+                        if (existing.host.equalsIgnoreCase(np.host)) {
+                            np.isSaved = existing.isSaved;
+                            np.wifiSsid = existing.wifiSsid;
+                            np.wifiPassword = existing.wifiPassword;
                             combined.set(i, np);
                             merged = true;
                             break;
@@ -278,7 +325,7 @@ public class MainActivity extends AppCompatActivity {
             public void onFinished(List<PrinterInfo> printers) {
                 if (combined.isEmpty() && !isFinishing() && dialog.isShowing()) {
                     labels.clear();
-                    labels.add("No printers found via mDNS.\nTap 'Enter IP' below.");
+                    labels.add("No printers found via mDNS.\nTap 'ENTER IP' below.");
                     adapter.notifyDataSetChanged();
                 }
             }
@@ -293,57 +340,84 @@ public class MainActivity extends AppCompatActivity {
         }
         String[] items = new String[saved.size()];
         for (int i = 0; i < saved.size(); i++) {
-            items[i] = "Delete " + saved.get(i).getDisplayModel() + " (" + saved.get(i).host + ")";
+            PrinterInfo p = saved.get(i);
+            String wifi = (p.wifiSsid != null && !p.wifiSsid.isEmpty()) ? (" · " + p.wifiSsid) : "";
+            items[i] = p.getDisplayModel() + " (" + p.host + wifi + ")";
         }
         new MaterialAlertDialogBuilder(this)
-                .setTitle("Remove Saved Printer")
+                .setTitle("Manage Saved Printers")
                 .setItems(items, (d, which) -> {
-                    LocalPrefs.deletePrinter(this, saved.get(which).host);
-                    currentPrinter = LocalPrefs.loadPrinter(this);
-                    renderPrinterHeader();
-                    refreshMiniInkStatus();
-                    Toast.makeText(this, "Removed " + saved.get(which).getDisplayModel(), Toast.LENGTH_SHORT).show();
+                    PrinterInfo p = saved.get(which);
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle(p.getDisplayModel())
+                            .setItems(new String[]{"Edit IP / Wi-Fi Direct", "Delete Printer"}, (d2, action) -> {
+                                if (action == 0) {
+                                    showManualIpDialog(p);
+                                } else {
+                                    LocalPrefs.deletePrinter(this, p.host);
+                                    currentPrinter = LocalPrefs.loadPrinter(this);
+                                    renderPrinterHeader();
+                                    refreshMiniInkStatus();
+                                    Toast.makeText(this, "Removed " + p.getDisplayModel(), Toast.LENGTH_SHORT).show();
+                                }
+                            }).show();
                 })
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton("Close", null)
                 .show();
     }
 
     private void showManualIpDialog() {
+        showManualIpDialog(null);
+    }
+
+    private void showManualIpDialog(PrinterInfo editing) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (20 * getResources().getDisplayMetrics().density);
         box.setPadding(pad, pad / 2, pad, 0);
 
         EditText edtIp = new EditText(this);
-        edtIp.setHint("Printer IP (e.g. 192.168.1.50)");
-        if (currentPrinter != null) edtIp.setText(currentPrinter.host);
+        edtIp.setHint("Printer IP (e.g. 192.168.1.50 or 192.168.223.1)");
+        if (editing != null) edtIp.setText(editing.host);
         box.addView(edtIp);
 
         EditText edtName = new EditText(this);
-        edtName.setHint("Model Name (e.g. Epson L6460 / L6390)");
-        if (currentPrinter != null) edtName.setText(currentPrinter.name);
+        edtName.setHint("Model Name (e.g. EPSON L6390 or L6460)");
+        if (editing != null) edtName.setText(editing.name);
         box.addView(edtName);
 
+        EditText edtSsid = new EditText(this);
+        edtSsid.setHint("Wi-Fi Direct SSID (optional, for auto-connect)");
+        if (editing != null && editing.wifiSsid != null) edtSsid.setText(editing.wifiSsid);
+        box.addView(edtSsid);
+
+        EditText edtPass = new EditText(this);
+        edtPass.setHint("Wi-Fi Direct Password (optional)");
+        if (editing != null && editing.wifiPassword != null) edtPass.setText(editing.wifiPassword);
+        box.addView(edtPass);
+
         new MaterialAlertDialogBuilder(this)
-                .setTitle("Add Printer by IP")
-                .setMessage("Find the IP on your printer screen under Wi-Fi Settings → Network Status.")
+                .setTitle(editing == null ? "Add Printer by IP" : "Edit Printer")
+                .setMessage("Add a Wi-Fi Direct SSID to auto-switch Wi-Fi when you tap this printer.")
                 .setView(box)
-                .setPositiveButton("Connect", (d, w) -> {
+                .setPositiveButton("Save & Connect", (d, w) -> {
                     String ip = edtIp.getText().toString().trim();
                     String name = edtName.getText().toString().trim();
+                    String ssid = edtSsid.getText().toString().trim();
+                    String pass = edtPass.getText().toString().trim();
                     if (ip.isEmpty()) {
                         Toast.makeText(this, "IP address is required", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     if (name.isEmpty()) name = "Epson EcoTank (" + ip + ")";
-                    PrinterInfo info = new PrinterInfo(name, ip);
+                    PrinterInfo info = editing != null ? editing : new PrinterInfo(name, ip);
+                    info.name = name;
+                    info.host = ip;
+                    info.wifiSsid = ssid;
+                    info.wifiPassword = pass;
                     info.supportsScan = true;
                     info.supportsPrint = true;
-                    currentPrinter = info;
-                    LocalPrefs.savePrinter(this, info);
-                    renderPrinterHeader();
-                    refreshMiniInkStatus();
-                    Toast.makeText(this, "Saved " + name, Toast.LENGTH_SHORT).show();
+                    selectAndConnectPrinter(info);
                 })
                 .setNegativeButton("Cancel", null)
                 .show();

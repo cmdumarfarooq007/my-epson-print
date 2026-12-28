@@ -16,6 +16,8 @@ public class PrinterInfo implements Serializable {
     public boolean supportsScan = false;
     public boolean supportsPrint = true;
     public boolean isSaved = false;
+    public String wifiSsid = "";
+    public String wifiPassword = "";
 
     public PrinterInfo() {}
 

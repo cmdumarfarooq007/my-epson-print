@@ -201,6 +201,8 @@ public class LocalPrefs {
             o.put("esclUseTls", p.esclUseTls);
             o.put("supportsScan", p.supportsScan);
             o.put("supportsPrint", p.supportsPrint);
+            o.put("wifiSsid", p.wifiSsid == null ? "" : p.wifiSsid);
+            o.put("wifiPassword", p.wifiPassword == null ? "" : p.wifiPassword);
         } catch (Exception ignored) {}
         return o;
     }
@@ -219,6 +221,8 @@ public class LocalPrefs {
         p.esclUseTls = o.optBoolean("esclUseTls", false);
         p.supportsScan = o.optBoolean("supportsScan", true);
         p.supportsPrint = o.optBoolean("supportsPrint", true);
+        p.wifiSsid = o.optString("wifiSsid", "");
+        p.wifiPassword = o.optString("wifiPassword", "");
         p.isSaved = true;
         return p;
     }
