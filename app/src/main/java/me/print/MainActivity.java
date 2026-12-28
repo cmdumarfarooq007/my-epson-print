@@ -83,6 +83,15 @@ public class MainActivity extends AppCompatActivity {
             i.putExtra("printer", currentPrinter);
             startActivity(i);
         });
+        findViewById(R.id.cardCapture).setOnClickListener(v -> {
+            Intent i = new Intent(this, CaptureActivity.class);
+            if (currentPrinter != null) i.putExtra("printer", currentPrinter);
+            startActivity(i);
+        });
+        findViewById(R.id.cardWebPrint).setOnClickListener(v ->
+                startActivity(new Intent(this, WebPrintActivity.class)));
+        findViewById(R.id.btnHelp).setOnClickListener(v ->
+                startActivity(new Intent(this, HelpActivity.class)));
 
         if (currentPrinter != null) {
             refreshMiniInkStatus();

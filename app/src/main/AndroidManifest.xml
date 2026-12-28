@@ -51,6 +51,24 @@
             android:label="@string/title_status"
             android:parentActivityName=".MainActivity" />
 
+        <activity
+            android:name=".WebPrintActivity"
+            android:exported="false"
+            android:label="Print Web Page"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
+            android:name=".CaptureActivity"
+            android:exported="false"
+            android:label="Document Capture"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
+            android:name=".HelpActivity"
+            android:exported="false"
+            android:label="Help &amp; Setup Guide"
+            android:parentActivityName=".MainActivity" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -31,12 +31,13 @@ public class PrintActivity extends AppCompatActivity {
     private PrinterInfo printer;
     private int copies = 1;
     private Bitmap loadedBitmap;
+    private int photoRotationDeg = 0;
 
     private ImageView imgPreview;
     private TextView txtPdfPreviewLabel, txtCopies, txtPrintStatus;
     private Spinner spPaper, spColor, spDuplex, spQuality;
     private CheckBox chkBorderless, chkCropFill;
-    private MaterialButton btnPrintDirect, btnPrintSystem;
+    private MaterialButton btnPrintDirect, btnPrintSystem, btnRotatePhoto;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -62,9 +63,20 @@ public class PrintActivity extends AppCompatActivity {
         chkCropFill = findViewById(R.id.chkCropFill);
         btnPrintDirect = findViewById(R.id.btnPrintDirect);
         btnPrintSystem = findViewById(R.id.btnPrintSystem);
+        btnRotatePhoto = findViewById(R.id.btnRotatePhoto);
 
         setupSpinners();
         resolveIntent(getIntent());
+
+        btnRotatePhoto.setOnClickListener(v -> {
+            if (loadedBitmap == null) return;
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.postRotate(90);
+            loadedBitmap = Bitmap.createBitmap(
+                    loadedBitmap, 0, 0, loadedBitmap.getWidth(), loadedBitmap.getHeight(), m, true);
+            photoRotationDeg = (photoRotationDeg + 90) % 360;
+            imgPreview.setImageBitmap(loadedBitmap);
+        });
 
         findViewById(R.id.btnCopiesMinus).setOnClickListener(v -> {
             if (copies > 1) copies--;
@@ -83,6 +95,7 @@ public class PrintActivity extends AppCompatActivity {
         if (isPdf) {
             chkBorderless.setVisibility(View.GONE);
             chkCropFill.setVisibility(View.GONE);
+            btnRotatePhoto.setVisibility(View.GONE);
         }
         loadPreview();
     }
