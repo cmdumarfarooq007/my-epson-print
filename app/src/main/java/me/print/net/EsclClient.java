@@ -15,16 +15,24 @@ import java.util.List;
 import me.print.model.PrinterInfo;
 
 /**
- * eSCL (AirScan) client supporting Epson EcoTank L6460 / L6390 Flatbed (Platen) & ADF (Feeder).
+ * eSCL (AirScan) client supporting Epson EcoTank L6460 / L6390 Flatbed & ADF with:
+ * - Full HTTP/HTTPS port auto-probing (80 / 443 / 8080)
+ * - Live scan progress callbacks (0-100%)
+ * - Guaranteed HTTP DELETE cleanup of the scan job in finally{} so the printer
+ *   never stays locked/busy after a scan completes or fails!
  */
 public class EsclClient {
 
+    public interface ScanProgress {
+        void onProgress(int percent, String stage);
+    }
+
     public static class ScanOptions {
-        public String inputSource = "Platen"; // "Platen" or "Feeder"
-        public String colorMode = "RGB24"; // "RGB24", "Grayscale8", "BlackAndWhite1"
-        public int resolutionDpi = 300; // 150, 300, 600
-        public String format = "image/jpeg"; // "image/jpeg" or "application/pdf"
-        public boolean isA4 = true; // true = A4, false = Letter
+        public String inputSource = "Platen";
+        public String colorMode = "RGB24";
+        public int resolutionDpi = 300;
+        public String format = "image/jpeg";
+        public boolean isA4 = true;
     }
 
     public static class ScanCapabilities {
@@ -48,7 +56,7 @@ public class EsclClient {
             String scheme = tlsFlags[i] ? "https" : "http";
             String url = scheme + "://" + printer.host + ":" + ports[i] + path + "/ScannerCapabilities";
             try {
-                HttpResult res = httpGetWithUpgrade(url, 4000, 5000);
+                HttpResult res = httpGetWithUpgrade(url, 3500, 4500);
                 if (res.body != null && !res.body.isEmpty()) {
                     caps.available = true;
                     caps.workingPort = res.finalPort > 0 ? res.finalPort : ports[i];
@@ -65,29 +73,35 @@ public class EsclClient {
     }
 
     public static byte[] scanOnce(PrinterInfo printer, ScanOptions opts) throws IOException {
-        List<byte[]> pages = scanAllPages(printer, opts);
+        List<byte[]> pages = scanAllPages(printer, opts, null);
         if (pages.isEmpty()) throw new IOException("No pages returned by scanner");
         return pages.get(0);
     }
 
     public static List<byte[]> scanAllPages(PrinterInfo printer, ScanOptions opts) throws IOException {
+        return scanAllPages(printer, opts, null);
+    }
+
+    public static List<byte[]> scanAllPages(PrinterInfo printer, ScanOptions opts, ScanProgress progress) throws IOException {
         try {
-            return scanAllPagesDirect(printer, opts, true);
+            return scanAllPagesDirect(printer, opts, true, progress);
         } catch (java.net.ConnectException | java.net.SocketTimeoutException connErr) {
-            // Saved port/scheme refused connection (e.g. :443 closed). Re-probe working eSCL endpoint once.
+            if (progress != null) progress.onProgress(10, "Finding scanner port...");
             ScanCapabilities caps = getCapabilities(printer);
             if (caps.available) {
                 printer.esclPort = caps.workingPort;
                 printer.esclUseTls = caps.workingTls;
-                return scanAllPagesDirect(printer, opts, false);
+                return scanAllPagesDirect(printer, opts, false, progress);
             }
             throw connErr;
         }
     }
 
-    private static List<byte[]> scanAllPagesDirect(PrinterInfo printer, ScanOptions opts, boolean allowUpgrade) throws IOException {
+    private static List<byte[]> scanAllPagesDirect(PrinterInfo printer, ScanOptions opts,
+                                                   boolean allowUpgrade, ScanProgress progress) throws IOException {
+        if (progress != null) progress.onProgress(15, "Starting scan job...");
         String base = printer.getEsclBaseUrl();
-        int width = opts.isA4 ? 2480 : 2550;   // 1/300 inch units
+        int width = opts.isA4 ? 2480 : 2550;
         int height = opts.isA4 ? 3508 : 3300;
 
         String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
@@ -107,31 +121,41 @@ public class EsclClient {
                 + "<pwg:DocumentFormat>" + opts.format + "</pwg:DocumentFormat>"
                 + "</scan:ScanSettings>";
 
-        HttpURLConnection conn = LanHttp.openConnection(base + "/ScanJobs");
-        conn.setInstanceFollowRedirects(false);
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        conn.setConnectTimeout(6000);
-        conn.setReadTimeout(20000);
-        conn.setRequestProperty("Content-Type", "text/xml; charset=utf-8");
-        byte[] body = xml.getBytes(StandardCharsets.UTF_8);
-        conn.setFixedLengthStreamingMode(body.length);
-        try (OutputStream os = conn.getOutputStream()) {
+        HttpURLConnection conn = null;
+        OutputStream os = null;
+        int code;
+        String location;
+        try {
+            conn = LanHttp.openConnection(base + "/ScanJobs");
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(20000);
+            conn.setRequestProperty("Content-Type", "text/xml; charset=utf-8");
+            conn.setRequestProperty("Connection", "close");
+            byte[] body = xml.getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(body.length);
+            os = conn.getOutputStream();
             os.write(body);
+            os.flush();
+            os.close();
+            os = null;
+            code = conn.getResponseCode();
+            location = conn.getHeaderField("Location");
+        } finally {
+            if (os != null) { try { os.close(); } catch (Exception ignored) {} }
+            if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
         }
 
-        int code = conn.getResponseCode();
-        String location = conn.getHeaderField("Location");
-        conn.disconnect();
         if (allowUpgrade && code == 426 && !printer.esclUseTls) {
-            // Upgrade on the SAME port first (Epson often serves HTTPS on the same port as HTTP 426)
             printer.esclUseTls = true;
             try {
-                return scanAllPagesDirect(printer, opts, false);
+                return scanAllPagesDirect(printer, opts, false, progress);
             } catch (IOException samePortErr) {
                 if (printer.esclPort != 443) {
                     printer.esclPort = 443;
-                    return scanAllPagesDirect(printer, opts, false);
+                    return scanAllPagesDirect(printer, opts, false, progress);
                 }
                 throw samePortErr;
             }
@@ -147,58 +171,93 @@ public class EsclClient {
         }
 
         String scheme = printer.esclUseTls ? "https://" : "http://";
-        String docUrl = location.startsWith("http")
+        String jobUrl = location.startsWith("http")
                 ? location
                 : (scheme + printer.host + ":" + printer.esclPort + (location.startsWith("/") ? location : "/" + location));
-        if (!docUrl.endsWith("/")) docUrl += "/";
-        docUrl += "NextDocument";
+        if (jobUrl.endsWith("/")) jobUrl = jobUrl.substring(0, jobUrl.length() - 1);
+        String docUrl = jobUrl + "/NextDocument";
 
         boolean isAdf = "Feeder".equalsIgnoreCase(opts.inputSource);
         List<byte[]> pages = new ArrayList<>();
         int maxPages = isAdf ? 50 : 1;
 
-        for (int p = 0; p < maxPages; p++) {
-            byte[] pageBytes = fetchNextDocument(docUrl, p == 0);
-            if (pageBytes == null) break; // HTTP 404 = no more pages in ADF
-            pages.add(pageBytes);
+        try {
+            for (int p = 0; p < maxPages; p++) {
+                if (progress != null) {
+                    progress.onProgress(Math.min(90, 30 + p * 15), "Scanning page " + (p + 1) + "...");
+                }
+                byte[] pageBytes = fetchNextDocument(docUrl, p == 0, progress);
+                if (pageBytes == null) break;
+                pages.add(pageBytes);
+            }
+            if (pages.isEmpty()) {
+                throw new IOException("Scanner returned no pages (check document tray/glass).");
+            }
+            if (progress != null) progress.onProgress(98, "Closing scan session...");
+            return pages;
+        } finally {
+            // CRITICAL: Always DELETE the scan job so Epson releases the scanner lock immediately!
+            deleteScanJob(jobUrl);
         }
-        if (pages.isEmpty()) {
-            throw new IOException("Scanner returned no pages (check document tray/glass).");
-        }
-        return pages;
     }
 
-    private static byte[] fetchNextDocument(String docUrl, boolean firstPage) throws IOException {
+    private static void deleteScanJob(String jobUrl) {
+        HttpURLConnection del = null;
+        try {
+            del = LanHttp.openConnection(jobUrl);
+            del.setRequestMethod("DELETE");
+            del.setConnectTimeout(3000);
+            del.setReadTimeout(3000);
+            del.setRequestProperty("Connection", "close");
+            del.getResponseCode(); // trigger request
+        } catch (Exception ignored) {
+        } finally {
+            if (del != null) { try { del.disconnect(); } catch (Exception ignored) {} }
+        }
+    }
+
+    private static byte[] fetchNextDocument(String docUrl, boolean firstPage, ScanProgress progress) throws IOException {
         IOException lastEx = null;
         for (int attempt = 0; attempt < 5; attempt++) {
+            HttpURLConnection get = null;
+            InputStream is = null;
             try {
-                HttpURLConnection get = LanHttp.openConnection(docUrl);
+                get = LanHttp.openConnection(docUrl);
                 get.setRequestMethod("GET");
                 get.setConnectTimeout(6000);
                 get.setReadTimeout(120000);
+                get.setRequestProperty("Connection", "close");
                 int gCode = get.getResponseCode();
                 if (gCode == 200) {
-                    InputStream is = get.getInputStream();
+                    long contentLen = get.getContentLengthLong();
+                    is = get.getInputStream();
                     ByteArrayOutputStream out = new ByteArrayOutputStream();
                     byte[] tmp = new byte[8192];
                     int n;
-                    while ((n = is.read(tmp)) != -1) out.write(tmp, 0, n);
-                    is.close();
-                    get.disconnect();
+                    long total = 0;
+                    while ((n = is.read(tmp)) != -1) {
+                        out.write(tmp, 0, n);
+                        total += n;
+                        if (progress != null && contentLen > 0) {
+                            int pct = 35 + (int) Math.min(58, (total * 58) / contentLen);
+                            progress.onProgress(pct, "Downloading scan...");
+                        }
+                    }
                     return out.toByteArray();
                 } else if (gCode == 404 && !firstPage) {
-                    get.disconnect();
-                    return null; // End of ADF stack
+                    return null;
                 } else if (gCode == 503) {
-                    get.disconnect();
+                    if (progress != null) progress.onProgress(25, "Scanner warming up...");
                     try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
                     continue;
                 } else {
-                    get.disconnect();
                     throw new IOException("Scanner returned HTTP " + gCode + " downloading document");
                 }
             } catch (IOException e) {
                 lastEx = e;
+            } finally {
+                if (is != null) { try { is.close(); } catch (Exception ignored) {} }
+                if (get != null) { try { get.disconnect(); } catch (Exception ignored) {} }
             }
         }
         throw lastEx != null ? lastEx : new IOException("Failed to fetch scanned document");
@@ -219,32 +278,38 @@ public class EsclClient {
 
     private static HttpResult httpGetWithUpgrade(String urlStr, int connectTimeout, int readTimeout) throws IOException {
         URL u = new URL(urlStr);
-        HttpURLConnection conn = LanHttp.openConnection(urlStr);
-        conn.setRequestMethod("GET");
-        conn.setConnectTimeout(connectTimeout);
-        conn.setReadTimeout(readTimeout);
-        int code = conn.getResponseCode();
-        if (code == 426 && urlStr.startsWith("http://")) {
-            conn.disconnect();
-            return httpGetWithUpgrade("https://" + urlStr.substring("http://".length()), connectTimeout, readTimeout);
-        }
-        if (code != 200) {
-            conn.disconnect();
-            throw new IOException("HTTP " + code);
-        }
-        InputStream is = conn.getInputStream();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] tmp = new byte[4096];
-        int n;
-        while ((n = is.read(tmp)) != -1) out.write(tmp, 0, n);
-        is.close();
-        conn.disconnect();
+        HttpURLConnection conn = null;
+        InputStream is = null;
+        try {
+            conn = LanHttp.openConnection(urlStr);
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(connectTimeout);
+            conn.setReadTimeout(readTimeout);
+            conn.setRequestProperty("Connection", "close");
+            int code = conn.getResponseCode();
+            if (code == 426 && urlStr.startsWith("http://")) {
+                conn.disconnect();
+                conn = null;
+                return httpGetWithUpgrade("https://" + urlStr.substring("http://".length()), connectTimeout, readTimeout);
+            }
+            if (code != 200) {
+                throw new IOException("HTTP " + code);
+            }
+            is = conn.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] tmp = new byte[4096];
+            int n;
+            while ((n = is.read(tmp)) != -1) out.write(tmp, 0, n);
 
-        HttpResult res = new HttpResult();
-        res.body = out.toString("UTF-8");
-        res.finalTls = "https".equalsIgnoreCase(u.getProtocol());
-        res.finalPort = u.getPort() > 0 ? u.getPort() : (res.finalTls ? 443 : 80);
-        return res;
+            HttpResult res = new HttpResult();
+            res.body = out.toString("UTF-8");
+            res.finalTls = "https".equalsIgnoreCase(u.getProtocol());
+            res.finalPort = u.getPort() > 0 ? u.getPort() : (res.finalTls ? 443 : 80);
+            return res;
+        } finally {
+            if (is != null) { try { is.close(); } catch (Exception ignored) {} }
+            if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
+        }
     }
 
     private static void parseCapabilities(String xml, ScanCapabilities caps) {

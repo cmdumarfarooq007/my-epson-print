@@ -35,6 +35,7 @@ public class ScanActivity extends AppCompatActivity {
     private MaterialButton btnStartScan;
     private View cardScanResult;
     private ImageView imgScanned;
+    private android.widget.ProgressBar scanProgressBar;
 
     private File lastScanFile;
     private String lastScanMime = "image/jpeg";
@@ -64,6 +65,7 @@ public class ScanActivity extends AppCompatActivity {
         btnStartScan = findViewById(R.id.btnStartScan);
         cardScanResult = findViewById(R.id.cardScanResult);
         imgScanned = findViewById(R.id.imgScanned);
+        scanProgressBar = findViewById(R.id.scanProgressBar);
 
         spSource.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"Flatbed (Glass)", "ADF (Document Feeder)"}));
@@ -110,7 +112,9 @@ public class ScanActivity extends AppCompatActivity {
     private void startScan() {
         if (printer == null) return;
         btnStartScan.setEnabled(false);
-        txtScanStatus.setText("Scanning from " + printer.getDisplayModel() + "...");
+        scanProgressBar.setVisibility(View.VISIBLE);
+        scanProgressBar.setProgress(5);
+        txtScanStatus.setText("5% · Connecting to " + printer.getDisplayModel() + "...");
 
         EsclClient.ScanOptions opts = new EsclClient.ScanOptions();
         opts.inputSource = spSource.getSelectedItemPosition() == 1 ? "Feeder" : "Platen";
@@ -124,7 +128,11 @@ public class ScanActivity extends AppCompatActivity {
 
         executor.execute(() -> {
             try {
-                java.util.List<byte[]> pages = EsclClient.scanAllPages(printer, opts);
+                java.util.List<byte[]> pages = EsclClient.scanAllPages(printer, opts, (pct, stage) ->
+                        mainHandler.post(() -> {
+                            scanProgressBar.setProgress(pct);
+                            txtScanStatus.setText(pct + "% · " + stage);
+                        }));
                 // Persist any auto-discovered port/TLS switch made during scan
                 LocalPrefs.savePrinter(this, printer);
 
@@ -177,8 +185,9 @@ public class ScanActivity extends AppCompatActivity {
 
                 mainHandler.post(() -> {
                     btnStartScan.setEnabled(true);
+                    scanProgressBar.setProgress(100);
                     cardScanResult.setVisibility(View.VISIBLE);
-                    txtScanStatus.setText("✓ Scan complete! (" + finalPages + (finalPages == 1 ? " page)" : " pages)"));
+                    txtScanStatus.setText("100% · ✓ Scan complete! (" + finalPages + (finalPages == 1 ? " page)" : " pages)"));
                     txtScanInfo.setText(out.getName() + "  ·  " + kb + " KB");
                     if (finalPreview != null) {
                         imgScanned.setVisibility(View.VISIBLE);
@@ -190,6 +199,7 @@ public class ScanActivity extends AppCompatActivity {
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     btnStartScan.setEnabled(true);
+                    scanProgressBar.setVisibility(View.GONE);
                     txtScanStatus.setText("✗ Scan failed: " + e.getMessage());
                     Toast.makeText(this, "Scan failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 });

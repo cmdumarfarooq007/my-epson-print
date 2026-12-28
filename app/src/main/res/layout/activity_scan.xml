@@ -172,11 +172,21 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <ProgressBar
+                android:id="@+id/scanProgressBar"
+                style="@android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="12dp"
+                android:layout_marginTop="12dp"
+                android:max="100"
+                android:progress="0"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/txtScanStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />

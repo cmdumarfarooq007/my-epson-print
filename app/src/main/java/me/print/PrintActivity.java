@@ -12,23 +12,28 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.view.View;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import me.print.model.PrinterInfo;
 import me.print.net.IppClient;
 import me.print.net.LocalPrefs;
+import me.print.net.PrinterWifiHelper;
 import me.print.print.PrintHelper;
 import me.print.ui.PrintCanvasView;
 
@@ -387,42 +392,162 @@ public class PrintActivity extends AppCompatActivity {
     }
 
     private void executePrint() {
-        if (printer == null && !settings.useSystemPrint) {
+        if (settings.useSystemPrint) {
+            runSystemPrint();
+            return;
+        }
+        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
+        if (saved.isEmpty()) {
             new MaterialAlertDialogBuilder(this)
                     .setTitle("Printer Is Not Selected")
-                    .setMessage("Select a printer on the Home screen, or print using Android Print Service.")
-                    .setPositiveButton("Use System Print", (d, w) -> {
-                        settings.useSystemPrint = true;
-                        executePrint();
-                    })
+                    .setMessage("Add a printer on the Home screen, or print using Android Print Service.")
+                    .setPositiveButton("Use System Print", (d, w) -> runSystemPrint())
                     .setNegativeButton("Close", null)
                     .show();
             return;
         }
+        showPrinterStatusPicker(saved);
+    }
 
-        if (settings.useSystemPrint) {
-            btnPrint.setEnabled(false);
-            txtPrintStatus.setText("Preparing print job...");
-            executor.execute(() -> {
-                try {
-                    byte[] pdfBytes = preparePdfBytes();
-                    mainHandler.post(() -> {
-                        btnPrint.setEnabled(true);
-                        txtPrintStatus.setText("Drag to place · Pinch or drag corner to resize");
-                        PrintHelper.printViaAndroidManager(this, "My Epson Print", pdfBytes, settings.paper, copies);
-                    });
-                } catch (Exception e) {
-                    mainHandler.post(() -> {
-                        btnPrint.setEnabled(true);
-                        txtPrintStatus.setText("Error: " + e.getMessage());
-                    });
-                }
-            });
-            return;
+    private void showPrinterStatusPicker(List<PrinterInfo> printers) {
+        List<String> rows = new ArrayList<>();
+        for (PrinterInfo p : printers) {
+            rows.add(p.getDisplayModel() + " (" + p.host + ")\nChecking status...");
         }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows);
 
+        AlertDialog picker = new MaterialAlertDialogBuilder(this)
+                .setTitle("Choose Printer to Print")
+                .setAdapter(adapter, (d, which) -> {
+                    PrinterInfo chosen = printers.get(which);
+                    printer = chosen;
+                    LocalPrefs.savePrinter(this, chosen);
+                    if (chosen.wifiSsid != null && !chosen.wifiSsid.trim().isEmpty()) {
+                        txtPrintStatus.setText("Connecting Wi-Fi " + chosen.wifiSsid + "...");
+                        PrinterWifiHelper.connect(this, chosen.wifiSsid, chosen.wifiPassword, new PrinterWifiHelper.Callback() {
+                            @Override public void onConnected() { startDirectIppPrintWithProgress(chosen); }
+                            @Override public void onUnavailable(String reason) {
+                                Toast.makeText(PrintActivity.this, reason, Toast.LENGTH_LONG).show();
+                                startDirectIppPrintWithProgress(chosen);
+                            }
+                        });
+                    } else {
+                        PrinterWifiHelper.release(this);
+                        startDirectIppPrintWithProgress(chosen);
+                    }
+                })
+                .setNeutralButton("System Print", (d, w) -> runSystemPrint())
+                .setNegativeButton("Cancel", null)
+                .create();
+        picker.show();
+
+        // Probe every saved printer in parallel for live Free / Busy / Offline status
+        ExecutorService probePool = Executors.newFixedThreadPool(Math.min(4, printers.size()));
+        for (int i = 0; i < printers.size(); i++) {
+            final int idx = i;
+            final PrinterInfo p = printers.get(i);
+            probePool.execute(() -> {
+                PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(p);
+                if (st.ok) LocalPrefs.savePrinter(this, p);
+                String statusLabel;
+                if (!st.ok) {
+                    statusLabel = "● Offline / Unreachable";
+                } else if (st.stateCode == 3) {
+                    statusLabel = "● Free (Ready)";
+                } else if (st.stateCode == 4) {
+                    statusLabel = "● Busy (Printing)";
+                } else if (st.stateCode == 5) {
+                    statusLabel = "● Attention Needed";
+                } else {
+                    statusLabel = "● Online";
+                }
+                mainHandler.post(() -> {
+                    if (isFinishing() || !picker.isShowing()) return;
+                    rows.set(idx, p.getDisplayModel() + " (" + p.host + ")\n" + statusLabel);
+                    adapter.notifyDataSetChanged();
+                });
+            });
+        }
+        probePool.shutdown();
+    }
+
+    private void runSystemPrint() {
         btnPrint.setEnabled(false);
-        txtPrintStatus.setText("Sending to " + printer.getDisplayModel() + "...");
+        txtPrintStatus.setText("Preparing print job...");
+        executor.execute(() -> {
+            try {
+                byte[] pdfBytes = preparePdfBytes();
+                mainHandler.post(() -> {
+                    btnPrint.setEnabled(true);
+                    txtPrintStatus.setText("Drag to place · Pinch or drag corner to resize");
+                    PrintHelper.printViaAndroidManager(this, "My Epson Print", pdfBytes, settings.paper, copies);
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    btnPrint.setEnabled(true);
+                    txtPrintStatus.setText("Error: " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void startDirectIppPrintWithProgress(PrinterInfo targetPrinter) {
+        btnPrint.setEnabled(false);
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * d);
+        box.setPadding(pad, pad / 2, pad, pad / 2);
+
+        TextView txtStage = new TextView(this);
+        txtStage.setText("Preparing document...");
+        txtStage.setTextColor(Color.parseColor("#1A1F2B"));
+        txtStage.setTextSize(14f);
+        box.addView(txtStage);
+
+        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        pb.setProgress(5);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (18 * d));
+        plp.topMargin = (int) (12 * d);
+        box.addView(pb, plp);
+
+        TextView txtPct = new TextView(this);
+        txtPct.setText("5%");
+        txtPct.setTextColor(Color.parseColor("#002B80"));
+        txtPct.setTextSize(16f);
+        txtPct.setTypeface(null, android.graphics.Typeface.BOLD);
+        txtPct.setPadding(0, (int) (8 * d), 0, 0);
+        box.addView(txtPct);
+
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final int[] activeJobId = new int[]{-1};
+
+        AlertDialog progressDlg = new MaterialAlertDialogBuilder(this)
+                .setTitle("Printing to " + targetPrinter.getDisplayModel())
+                .setView(box)
+                .setCancelable(false)
+                .setNegativeButton("Cancel Job", (dlg, w) -> {
+                    cancelled.set(true);
+                    txtStage.setText("Cancelling job...");
+                    int jid = activeJobId[0];
+                    if (jid > 0) {
+                        executor.execute(() -> IppClient.cancelJob(targetPrinter, jid));
+                    }
+                })
+                .create();
+        progressDlg.show();
+
+        Runnable update = () -> {};
+        final java.util.function.BiConsumer<Integer, String> setProgress = (pct, msg) ->
+                mainHandler.post(() -> {
+                    int clamped = Math.max(0, Math.min(100, pct));
+                    pb.setProgress(clamped);
+                    txtPct.setText(clamped + "%");
+                    txtStage.setText(msg);
+                    txtPrintStatus.setText(clamped + "% · " + msg);
+                });
 
         IppClient.PrintOptions opts = new IppClient.PrintOptions();
         opts.jobName = isPdf ? "PDF Document" : "Photo Print";
@@ -438,19 +563,24 @@ public class PrintActivity extends AppCompatActivity {
         executor.execute(() -> {
             try {
                 IppClient.PrintResult res;
+                IppClient.UploadProgress up = p -> setProgress.accept(20 + (p * 45) / 100, "Uploading to printer...");
+
                 if (!isPdf) {
+                    setProgress.accept(10, "Rendering photo...");
                     Bitmap bmp = printCanvas.getBitmap() != null ? printCanvas.getBitmap() : PrintHelper.decodeBitmap(this, fileUri, 3000);
                     int[] sz = printCanvas.getPageSizePts();
                     RectF rect = printCanvas.getPhotoRectOnPdfPage(sz[0], sz[1]);
                     byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
                     opts.documentFormat = "image/jpeg";
-                    res = IppClient.printJob(printer, jpegBytes, opts);
-                    if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED) {
+                    res = IppClient.printJob(targetPrinter, jpegBytes, opts, up);
+                    if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
+                        setProgress.accept(15, "Retrying as PDF...");
                         byte[] pdfBytes = PrintHelper.renderBitmapToPdfPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
                         opts.documentFormat = "application/pdf";
-                        res = IppClient.printJob(printer, pdfBytes, opts);
+                        res = IppClient.printJob(targetPrinter, pdfBytes, opts, up);
                     }
                 } else {
+                    setProgress.accept(10, "Preparing PDF pages...");
                     byte[] pdfBytes = PrintHelper.readUriBytes(this, fileUri);
                     int total = Math.max(1, PrintHelper.getPdfPageCount(this, pdfBytes));
                     String activeRange = resolveActivePageRange(total);
@@ -460,33 +590,61 @@ public class PrintActivity extends AppCompatActivity {
                             : PrintHelper.extractPdfPages(this, pdfBytes, selectedPages);
 
                     opts.documentFormat = "application/pdf";
-                    res = IppClient.printJob(printer, jobPdf, opts);
-                    if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED) {
+                    res = IppClient.printJob(targetPrinter, jobPdf, opts, up);
+                    if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
                         opts.documentFormat = "image/jpeg";
                         opts.sides = "one-sided";
                         int totalSel = selectedPages.size();
                         for (int i = 0; i < totalSel; i++) {
+                            if (cancelled.get()) break;
                             int pageIdx = selectedPages.get(i);
                             final int num = i + 1;
                             final int dispPage = pageIdx + 1;
-                            mainHandler.post(() ->
-                                    txtPrintStatus.setText("Sending page " + dispPage + " (" + num + "/" + totalSel + ")..."));
+                            int basePct = 20 + (i * 55) / totalSel;
+                            setProgress.accept(basePct, "Sending page " + dispPage + " (" + num + "/" + totalSel + ")...");
                             byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx);
                             opts.jobName = "PDF Page " + dispPage;
-                            res = IppClient.printJob(printer, jpegPage, opts);
+                            res = IppClient.printJob(targetPrinter, jpegPage, opts, null);
                             if (!res.ok) break;
                         }
                     }
                 }
-                if (res.ok) {
-                    LocalPrefs.savePrinter(this, printer);
+
+                if (res.ok && res.jobId > 0 && !cancelled.get()) {
+                    activeJobId[0] = res.jobId;
+                    LocalPrefs.savePrinter(this, targetPrinter);
+                    // Poll job-state until terminal so printer finishes & releases cleanly (65% -> 98%)
+                    int pollPct = 68;
+                    for (int attempt = 0; attempt < 30 && !cancelled.get(); attempt++) {
+                        int st = IppClient.getJobState(targetPrinter, res.jobId);
+                        if (st == IppClient.JOB_STATE_COMPLETED) {
+                            setProgress.accept(100, "Print complete!");
+                            break;
+                        } else if (st == IppClient.JOB_STATE_CANCELED || st == IppClient.JOB_STATE_ABORTED) {
+                            setProgress.accept(100, "Print job stopped.");
+                            break;
+                        } else if (st == -1 && attempt >= 2) {
+                            // Some Epson firmware purges job history immediately when done
+                            setProgress.accept(100, "Print sent & released!");
+                            break;
+                        }
+                        pollPct = Math.min(95, pollPct + 3);
+                        setProgress.accept(pollPct, "Printing on " + targetPrinter.getDisplayModel() + "...");
+                        try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+                    }
                 }
+
                 final IppClient.PrintResult finalRes = res;
                 mainHandler.post(() -> {
                     btnPrint.setEnabled(true);
-                    if (finalRes.ok) {
-                        txtPrintStatus.setText("✓ " + finalRes.message);
-                        Toast.makeText(this, "Printing...", Toast.LENGTH_SHORT).show();
+                    if (progressDlg.isShowing()) {
+                        try { progressDlg.dismiss(); } catch (Exception ignored) {}
+                    }
+                    if (cancelled.get()) {
+                        txtPrintStatus.setText("Print job cancelled");
+                    } else if (finalRes.ok) {
+                        txtPrintStatus.setText("100% · ✓ Print complete!");
+                        Toast.makeText(this, "Print complete (100%)", Toast.LENGTH_SHORT).show();
                     } else {
                         txtPrintStatus.setText("✗ " + finalRes.message);
                         showPrinterErrorDialog(finalRes);
@@ -495,6 +653,9 @@ public class PrintActivity extends AppCompatActivity {
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     btnPrint.setEnabled(true);
+                    if (progressDlg.isShowing()) {
+                        try { progressDlg.dismiss(); } catch (Exception ignored) {}
+                    }
                     txtPrintStatus.setText("✗ Error: " + e.getMessage());
                 });
             }
