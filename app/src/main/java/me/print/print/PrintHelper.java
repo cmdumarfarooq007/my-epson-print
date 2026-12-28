@@ -91,14 +91,14 @@ public class PrintHelper {
         }
     }
 
-    public static Bitmap applyPhotoEffects(Bitmap src, boolean autoCorrect, boolean printDate) {
-        if (src == null || (!autoCorrect && !printDate)) return src;
+    public static Bitmap applyPhotoEffects(Bitmap src, boolean autoCorrect, boolean sharpness, boolean printDate) {
+        if (src == null || (!autoCorrect && !sharpness && !printDate)) return src;
         Bitmap out = src.copy(Bitmap.Config.ARGB_8888, true);
         Canvas c = new Canvas(out);
-        if (autoCorrect) {
+        if (autoCorrect || sharpness) {
             Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
-            float contrast = 1.12f;
-            float brightness = 6f;
+            float contrast = (autoCorrect ? 1.12f : 1.0f) * (sharpness ? 1.08f : 1.0f);
+            float brightness = autoCorrect ? 6f : 0f;
             float t = (-0.5f * contrast + 0.5f) * 255f + brightness;
             android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix(new float[]{
                     contrast, 0, 0, 0, t,

@@ -6,32 +6,49 @@
     android:orientation="vertical"
     android:background="#DDE1E6">
 
-    <!-- Top Toolbar with Settings Gear -->
+    <!-- White Top Bar matching screenshots -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="@color/epson_blue"
+        android:layout_height="56dp"
+        android:background="#FFFFFF"
         android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:gravity="center_vertical"
+        android:paddingStart="4dp"
+        android:paddingEnd="8dp">
 
-        <com.google.android.material.appbar.MaterialToolbar
-            android:id="@+id/toolbar"
+        <ImageButton
+            android:id="@+id/btnBack"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="?attr/homeAsUpIndicator"
+            android:tint="#555555"
+            android:contentDescription="Back" />
+
+        <TextView
+            android:id="@+id/txtScreenTitle"
             android:layout_width="0dp"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content"
             android:layout_weight="1"
-            app:title="Print Photos"
-            app:titleTextColor="#FFFFFF"
-            app:navigationIconTint="#FFFFFF" />
+            android:layout_marginStart="4dp"
+            android:text="Print Photos"
+            android:textColor="#002B80"
+            android:textSize="20sp" />
 
         <ImageButton
             android:id="@+id/btnPrintSettings"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:layout_marginEnd="6dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:src="@drawable/ic_settings"
+            android:src="@drawable/ic_settings_blue"
             android:contentDescription="Print Settings" />
     </LinearLayout>
+
+    <!-- Thin dark-blue bottom rule -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:background="#002B80" />
 
     <!-- Full-height Interactive Canvas Area -->
     <FrameLayout
@@ -39,48 +56,44 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- Interactive Paper Sheet for Photos -->
         <me.print.ui.PrintCanvasView
             android:id="@+id/printCanvas"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
-        <!-- Static Preview for PDFs -->
         <ImageView
             android:id="@+id/imgPdfPreview"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:padding="24dp"
+            android:padding="20dp"
             android:scaleType="fitCenter"
             android:visibility="gone"
             android:contentDescription="PDF preview" />
 
-        <!-- Paper Size Pill (top-right, like Epson iPrint) -->
+        <!-- Top-right Paper Size Badge -->
         <TextView
             android:id="@+id/txtPaperBadge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|end"
-            android:layout_marginTop="10dp"
-            android:layout_marginEnd="10dp"
-            android:background="#E6FFFFFF"
+            android:background="#FFFFFF"
             android:paddingStart="10dp"
             android:paddingEnd="10dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:text="A4 210 × 297 mm"
-            android:textColor="@color/epson_blue"
-            android:textSize="12sp"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:text="A4 210 x 297 mm"
+            android:textColor="#002B80"
+            android:textSize="13sp"
             android:textStyle="bold"
-            android:elevation="3dp" />
+            android:elevation="2dp" />
 
-        <!-- PDF Page Switcher & From-To Range Bar (shown for PDFs) -->
+        <!-- PDF Page Switcher & From-To Range Bar (PDFs only) -->
         <LinearLayout
             android:id="@+id/layoutPdfPager"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="42dp"
+            android:layout_marginBottom="38dp"
             android:background="#F2FFFFFF"
             android:elevation="4dp"
             android:gravity="center"
@@ -114,7 +127,7 @@
                     android:paddingStart="8dp"
                     android:paddingEnd="8dp"
                     android:text="1 / 1"
-                    android:textColor="@color/text_primary"
+                    android:textColor="#1A1F2B"
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
@@ -140,7 +153,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Print from"
-                    android:textColor="@color/text_secondary"
+                    android:textColor="#5F6B7A"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -155,7 +168,7 @@
                     android:inputType="number"
                     android:singleLine="true"
                     android:text="1"
-                    android:textColor="@color/epson_blue"
+                    android:textColor="#002B80"
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
@@ -163,7 +176,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="to"
-                    android:textColor="@color/text_secondary"
+                    android:textColor="#5F6B7A"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -177,99 +190,135 @@
                     android:inputType="number"
                     android:singleLine="true"
                     android:text="1"
-                    android:textColor="@color/epson_blue"
+                    android:textColor="#002B80"
                     android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Hint / Status Chip at bottom of canvas -->
+        <!-- Bottom-left Counter (1/1) above filmstrip -->
+        <TextView
+            android:id="@+id/txtThumbCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="8dp"
+            android:layout_marginBottom="4dp"
+            android:text="1/1"
+            android:textColor="#000000"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <!-- Subtle Status Pill -->
         <TextView
             android:id="@+id/txtPrintStatus"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="10dp"
-            android:background="#B31A1F2B"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:text="Drag photo to move · Pinch or drag corner to resize"
+            android:layout_marginBottom="6dp"
+            android:background="#991A1F2B"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:text="Drag to place · Pinch or drag corner to resize"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
     </FrameLayout>
 
-    <!-- Bottom Action Bar (like Epson iPrint: + | RESET | ROTATE | FILL | PRINT) -->
+    <!-- Dark Thumbnail Filmstrip (matching screenshots) -->
+    <LinearLayout
+        android:id="@+id/layoutFilmstripBar"
+        android:layout_width="match_parent"
+        android:layout_height="72dp"
+        android:background="#2B2B2B"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <HorizontalScrollView
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/layoutThumbnails"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp" />
+        </HorizontalScrollView>
+
+        <TextView
+            android:id="@+id/btnAddPhoto"
+            android:layout_width="64dp"
+            android:layout_height="match_parent"
+            android:background="#222222"
+            android:gravity="center"
+            android:text="+"
+            android:textColor="#FFFFFF"
+            android:textSize="32sp"
+            android:clickable="true"
+            android:focusable="true" />
+    </LinearLayout>
+
+    <!-- White Bottom Bar (CLEAR | ROTATE | PRINT) -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="60dp"
-        android:background="@color/card_white"
+        android:layout_height="52dp"
+        android:background="#FFFFFF"
         android:elevation="8dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingStart="4dp"
-        android:paddingEnd="10dp">
+        android:paddingStart="6dp"
+        android:paddingEnd="8dp">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnAddPhoto"
-            style="@style/Widget.Material3.Button.TextButton"
+        <TextView
+            android:id="@+id/btnClear"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:minWidth="0dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:text="+ ADD"
-            android:textColor="@color/epson_blue"
-            android:textStyle="bold" />
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="CLEAR"
+            android:textColor="#002B80"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?attr/selectableItemBackground" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnReset"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:minWidth="0dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:text="RESET"
-            android:textColor="@color/epson_blue"
-            android:textStyle="bold" />
-
-        <com.google.android.material.button.MaterialButton
+        <TextView
             android:id="@+id/btnRotatePhoto"
-            style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:minWidth="0dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="ROTATE"
-            android:textColor="@color/epson_blue"
-            android:textStyle="bold" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnFill"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:minWidth="0dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:text="FILL"
-            android:textColor="@color/epson_blue"
-            android:textStyle="bold" />
+            android:textColor="#002B80"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?attr/selectableItemBackground" />
 
         <View
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
 
-        <com.google.android.material.button.MaterialButton
+        <Button
             android:id="@+id/btnPrint"
-            android:layout_width="96dp"
-            android:layout_height="44dp"
+            android:layout_width="112dp"
+            android:layout_height="40dp"
+            android:backgroundTint="#002B80"
             android:text="PRINT"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
             android:textStyle="bold"
-            app:cornerRadius="8dp" />
+            app:cornerRadius="2dp" />
     </LinearLayout>
 </LinearLayout>

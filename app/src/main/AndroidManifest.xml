@@ -66,6 +66,12 @@
             android:parentActivityName=".MainActivity" />
 
         <activity
+            android:name=".PrintSettingsActivity"
+            android:exported="false"
+            android:label="Print Settings"
+            android:parentActivityName=".PrintActivity" />
+
+        <activity
             android:name=".HelpActivity"
             android:exported="false"
             android:label="Help &amp; Setup Guide"

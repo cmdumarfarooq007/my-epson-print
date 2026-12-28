@@ -35,6 +35,7 @@ public class LocalPrefs {
     private static final String KEY_SET_PAPER_SOURCE = "set_paper_source";
     private static final String KEY_SET_PRINT_DATE = "set_print_date";
     private static final String KEY_SET_AUTO_CORRECT = "set_auto_correct";
+    private static final String KEY_SET_SHARPNESS = "set_sharpness";
 
     public static class PrintSettings {
         public int paper = 0;
@@ -47,6 +48,7 @@ public class LocalPrefs {
         public int paperSourceIdx = 0;
         public boolean printDate = false;
         public boolean autoCorrect = false;
+        public boolean sharpness = false;
     }
 
     public static void savePrintSettings(Context ctx, PrintSettings s) {
@@ -61,6 +63,7 @@ public class LocalPrefs {
                 .putInt(KEY_SET_PAPER_SOURCE, s.paperSourceIdx)
                 .putBoolean(KEY_SET_PRINT_DATE, s.printDate)
                 .putBoolean(KEY_SET_AUTO_CORRECT, s.autoCorrect)
+                .putBoolean(KEY_SET_SHARPNESS, s.sharpness)
                 .apply();
     }
 
@@ -77,6 +80,7 @@ public class LocalPrefs {
         s.paperSourceIdx = sp.getInt(KEY_SET_PAPER_SOURCE, 0);
         s.printDate = sp.getBoolean(KEY_SET_PRINT_DATE, false);
         s.autoCorrect = sp.getBoolean(KEY_SET_AUTO_CORRECT, false);
+        s.sharpness = sp.getBoolean(KEY_SET_SHARPNESS, false);
         return s;
     }
 
