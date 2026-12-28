@@ -29,6 +29,28 @@ public class PrinterWifiHelper {
 
     private static ConnectivityManager.NetworkCallback activeCallback;
 
+    /**
+     * Returns lowercase Wi-Fi SSIDs currently visible in range (powered on).
+     * Requires ACCESS_FINE_LOCATION permission on Android 9+; returns empty set if unavailable.
+     */
+    public static java.util.Set<String> getVisibleSsids(Context ctx) {
+        java.util.Set<String> result = new java.util.HashSet<>();
+        try {
+            WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null || !wm.isWifiEnabled()) return result;
+            java.util.List<android.net.wifi.ScanResult> scans = wm.getScanResults();
+            if (scans != null) {
+                for (android.net.wifi.ScanResult sr : scans) {
+                    if (sr.SSID != null && !sr.SSID.trim().isEmpty()) {
+                        result.add(sr.SSID.trim().toLowerCase());
+                    }
+                }
+            }
+        } catch (SecurityException ignored) {
+        } catch (Exception ignored) {}
+        return result;
+    }
+
     public static boolean isWifiConnected(Context ctx) {
         try {
             WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);

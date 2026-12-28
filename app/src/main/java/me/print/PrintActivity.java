@@ -506,65 +506,111 @@ public class PrintActivity extends AppCompatActivity {
     }
 
     private void showPrinterStatusPicker(List<PrinterInfo> printers) {
-        List<String> rows = new ArrayList<>();
-        for (PrinterInfo p : printers) {
-            rows.add(p.getDisplayModel() + " (" + p.host + ")\nChecking status...");
+        if (printers.size() == 1) {
+            dispatchToPrinter(printers.get(0));
+            return;
         }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows);
+        txtPrintStatus.setText("Checking which printers are on...");
+        btnPrint.setEnabled(false);
 
-        AlertDialog picker = new MaterialAlertDialogBuilder(this)
-                .setTitle("Choose Printer to Print")
-                .setAdapter(adapter, (d, which) -> {
-                    PrinterInfo chosen = printers.get(which);
-                    printer = chosen;
-                    LocalPrefs.savePrinter(this, chosen);
-                    if (chosen.wifiSsid != null && !chosen.wifiSsid.trim().isEmpty()) {
-                        txtPrintStatus.setText("Connecting Wi-Fi " + chosen.wifiSsid + "...");
-                        PrinterWifiHelper.connect(this, chosen.wifiSsid, chosen.wifiPassword, new PrinterWifiHelper.Callback() {
-                            @Override public void onConnected() { startDirectIppPrintWithProgress(chosen); }
-                            @Override public void onUnavailable(String reason) {
-                                Toast.makeText(PrintActivity.this, reason, Toast.LENGTH_LONG).show();
-                                startDirectIppPrintWithProgress(chosen);
-                            }
-                        });
-                    } else {
-                        PrinterWifiHelper.release(this);
-                        startDirectIppPrintWithProgress(chosen);
-                    }
-                })
-                .setNeutralButton("System Print", (d, w) -> runSystemPrint())
-                .setNegativeButton("Cancel", null)
-                .create();
-        picker.show();
-
-        // Probe every saved printer in parallel for live Free / Busy / Offline status
         ExecutorService probePool = Executors.newFixedThreadPool(Math.min(4, printers.size()));
+        final java.util.Set<String> visibleSsids = PrinterWifiHelper.getVisibleSsids(this);
+        final PrinterInfo.PrinterStatus[] statuses = new PrinterInfo.PrinterStatus[printers.size()];
+        final boolean[] isAvailable = new boolean[printers.size()];
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(printers.size());
+
         for (int i = 0; i < printers.size(); i++) {
             final int idx = i;
             final PrinterInfo p = printers.get(i);
             probePool.execute(() -> {
-                PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(p);
-                if (st.ok) LocalPrefs.updatePrinterMetadata(this, p);
-                String statusLabel;
-                if (!st.ok) {
-                    statusLabel = "● Offline / Unreachable";
-                } else if (st.stateCode == 3) {
-                    statusLabel = "● Free (Ready)";
-                } else if (st.stateCode == 4) {
-                    statusLabel = "● Busy (Printing)";
-                } else if (st.stateCode == 5) {
-                    statusLabel = "● Attention Needed";
-                } else {
-                    statusLabel = "● Online";
+                try {
+                    PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(p);
+                    statuses[idx] = st;
+                    if (st.ok) {
+                        LocalPrefs.updatePrinterMetadata(this, p);
+                        isAvailable[idx] = true;
+                    } else if (p.wifiSsid != null && !p.wifiSsid.trim().isEmpty()) {
+                        // Wi-Fi Direct printer is considered ON if its SSID is broadcasting in range
+                        isAvailable[idx] = visibleSsids.contains(p.wifiSsid.trim().toLowerCase());
+                    }
+                } finally {
+                    latch.countDown();
                 }
-                mainHandler.post(() -> {
-                    if (isFinishing() || !picker.isShowing()) return;
-                    rows.set(idx, p.getDisplayModel() + " (" + p.host + ")\n" + statusLabel);
-                    adapter.notifyDataSetChanged();
-                });
             });
         }
-        probePool.shutdown();
+
+        executor.execute(() -> {
+            try { latch.await(4500, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+            probePool.shutdownNow();
+
+            List<PrinterInfo> availableList = new ArrayList<>();
+            List<String> availableLabels = new ArrayList<>();
+            for (int i = 0; i < printers.size(); i++) {
+                if (!isAvailable[i]) continue;
+                PrinterInfo p = printers.get(i);
+                PrinterInfo.PrinterStatus st = statuses[i];
+                String label;
+                if (st != null && st.ok) {
+                    if (st.stateCode == 3) label = "● Free (Ready)";
+                    else if (st.stateCode == 4) label = "● Busy (Printing)";
+                    else if (st.stateCode == 5) label = "● Attention Needed";
+                    else label = "● Online";
+                } else {
+                    label = "● Powered On (Tap to switch Wi-Fi)";
+                }
+                availableList.add(p);
+                availableLabels.add(p.getDisplayModel() + " (" + p.host + ")\n" + label);
+            }
+
+            mainHandler.post(() -> {
+                btnPrint.setEnabled(true);
+                if (isFinishing()) return;
+
+                if (availableList.size() == 1) {
+                    // Only 1 printer is ON/connected -> print straight to it automatically!
+                    dispatchToPrinter(availableList.get(0));
+                    return;
+                }
+
+                // If both (or multiple) printers are ON, OR none detected via SSID scan, show picker
+                final List<PrinterInfo> showPrinters = availableList.isEmpty() ? printers : availableList;
+                final List<String> showLabels = new ArrayList<>();
+                if (availableList.isEmpty()) {
+                    for (PrinterInfo p : printers) {
+                        showLabels.add(p.getDisplayModel() + " (" + p.host + ")\n● Not detected (Tap to connect)");
+                    }
+                } else {
+                    showLabels.addAll(availableLabels);
+                }
+                ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                        this, android.R.layout.simple_list_item_1, showLabels);
+
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle(availableList.size() > 1 ? "Both Printers On — Choose One" : "Choose Printer to Print")
+                        .setAdapter(adapter, (d, which) -> dispatchToPrinter(showPrinters.get(which)))
+                        .setNeutralButton("System Print", (d, w) -> runSystemPrint())
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            });
+        });
+    }
+
+    private void dispatchToPrinter(PrinterInfo chosen) {
+        printer = chosen;
+        LocalPrefs.savePrinter(this, chosen);
+        if (chosen.wifiSsid != null && !chosen.wifiSsid.trim().isEmpty()) {
+            txtPrintStatus.setText("Connecting Wi-Fi " + chosen.wifiSsid + "...");
+            PrinterWifiHelper.connect(this, chosen.wifiSsid, chosen.wifiPassword, new PrinterWifiHelper.Callback() {
+                @Override public void onConnected() { startDirectIppPrintWithProgress(chosen); }
+                @Override public void onUnavailable(String reason) {
+                    Toast.makeText(PrintActivity.this, reason, Toast.LENGTH_LONG).show();
+                    startDirectIppPrintWithProgress(chosen);
+                }
+            });
+        } else {
+            PrinterWifiHelper.release(this);
+            startDirectIppPrintWithProgress(chosen);
+        }
     }
 
     private void runSystemPrint() {

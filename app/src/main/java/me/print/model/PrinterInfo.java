@@ -54,6 +54,15 @@ public class PrinterInfo implements Serializable {
         return "Epson Printer (" + host + ")";
     }
 
+    /**
+     * Unique identity supporting multiple Wi-Fi Direct printers that share 192.168.223.1.
+     */
+    public String getUniqueKey() {
+        String h = host == null ? "" : host.trim().toLowerCase();
+        String s = wifiSsid == null ? "" : wifiSsid.trim().toLowerCase();
+        return s.isEmpty() ? h : (h + "|" + s);
+    }
+
     public boolean isKnownEcoTank() {
         String lower = (name == null ? "" : name).toLowerCase();
         return lower.contains("l6460") || lower.contains("l6390") || lower.contains("epson");

@@ -238,7 +238,7 @@ public class MainActivity extends AppCompatActivity {
         Runnable rebuildLabels = () -> {
             labels.clear();
             for (PrinterInfo p : combined) {
-                String tag = (currentPrinter != null && p.host.equalsIgnoreCase(currentPrinter.host))
+                String tag = (currentPrinter != null && p.getUniqueKey().equals(currentPrinter.getUniqueKey()))
                         ? "  [Active]" : (p.isSaved ? "  [Saved]" : "  [Found]");
                 String wifiTag = (p.wifiSsid != null && !p.wifiSsid.isEmpty())
                         ? ("\nWi-Fi: " + p.wifiSsid) : "";
@@ -344,7 +344,7 @@ public class MainActivity extends AppCompatActivity {
                                 if (action == 0) {
                                     showManualIpDialog(p);
                                 } else {
-                                    LocalPrefs.deletePrinter(this, p.host);
+                                    LocalPrefs.deletePrinter(this, p.getUniqueKey());
                                     currentPrinter = LocalPrefs.loadPrinter(this);
                                     renderPrinterHeader();
                                     refreshMiniInkStatus();
