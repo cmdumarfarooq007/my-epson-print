@@ -1,30 +1,36 @@
 package me.print;
 
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
-import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import me.print.model.PrinterInfo;
 import me.print.net.IppClient;
+import me.print.net.LanHttp;
 import me.print.net.LocalPrefs;
+import me.print.net.PrinterWifiHelper;
 import me.print.print.PrintHelper;
 
 public class StatusActivity extends AppCompatActivity {
     private PrinterInfo printer;
     private boolean pendingAutoStatus = false;
     private TextView txtStatusModel, txtStatusState, txtStatusReasons;
-    private LinearLayout layoutInkBars;
+    private LinearLayout layoutInkBars, layoutMaintBox;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -32,12 +38,8 @@ public class StatusActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        me.print.net.LanHttp.init(this);
+        LanHttp.init(this);
         setContentView(R.layout.activity_status);
-
-        MaterialToolbar toolbar = findViewById(R.id.toolbar);
-        toolbar.setNavigationIcon(androidx.appcompat.R.drawable.abc_ic_ab_back_material);
-        toolbar.setNavigationOnClickListener(v -> finish());
 
         printer = (PrinterInfo) getIntent().getSerializableExtra("printer");
         if (printer == null) printer = LocalPrefs.loadPrinter(this);
@@ -46,8 +48,11 @@ public class StatusActivity extends AppCompatActivity {
         txtStatusState = findViewById(R.id.txtStatusState);
         txtStatusReasons = findViewById(R.id.txtStatusReasons);
         layoutInkBars = findViewById(R.id.layoutInkBars);
+        layoutMaintBox = findViewById(R.id.layoutMaintBox);
 
+        findViewById(R.id.btnStatusBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnRefreshStatus).setOnClickListener(v -> loadStatus());
+        findViewById(R.id.rowPrinterSelect).setOnClickListener(v -> openPrinterPicker());
         findViewById(R.id.btnNozzleCheck).setOnClickListener(v -> printNozzleCheck());
         findViewById(R.id.btnWebConfig).setOnClickListener(v -> openWebConfig());
 
@@ -56,124 +61,183 @@ public class StatusActivity extends AppCompatActivity {
             loadStatus();
         } else {
             txtStatusState.setText("No printer selected");
+            txtStatusReasons.setText("Tap Printer above to select one.");
         }
+    }
+
+    private void openPrinterPicker() {
+        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
+        if (saved.isEmpty()) {
+            Toast.makeText(this, "No saved printers yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[saved.size()];
+        int checked = 0;
+        for (int i = 0; i < saved.size(); i++) {
+            labels[i] = saved.get(i).getDisplayModel() + " (" + saved.get(i).host + ")";
+            if (printer != null && saved.get(i).host.equalsIgnoreCase(printer.host)) checked = i;
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Select Printer")
+                .setSingleChoiceItems(labels, checked, (dlg, which) -> {
+                    printer = saved.get(which);
+                    LocalPrefs.savePrinter(this, printer);
+                    txtStatusModel.setText(printer.getDisplayModel());
+                    dlg.dismiss();
+                    loadStatus();
+                }).show();
     }
 
     private void loadStatus() {
         if (printer == null) return;
-        if (!me.print.net.PrinterWifiHelper.isWifiConnected(this)) {
+        if (!PrinterWifiHelper.isWifiConnected(this)) {
             pendingAutoStatus = true;
-            txtStatusState.setText("Wi-Fi not connected");
-            me.print.net.PrinterWifiHelper.showConnectToPrinterDialog(this, printer, () -> pendingAutoStatus = false);
+            txtStatusState.setText("Not Connected");
+            txtStatusState.setTextColor(Color.parseColor("#C5221F"));
+            txtStatusReasons.setText("Wi-Fi is off or disconnected.");
+            PrinterWifiHelper.showConnectToPrinterDialog(this, printer, () -> pendingAutoStatus = false);
             return;
         }
-        txtStatusState.setText("Refreshing from " + printer.host + "...");
+        txtStatusState.setText("Checking...");
+        txtStatusState.setTextColor(Color.BLACK);
+        txtStatusReasons.setText("Contacting " + printer.getDisplayModel() + "...");
+
+        final PrinterInfo target = printer;
         executor.execute(() -> {
-            PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(printer);
+            PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(target);
             if (st.ok) {
-                LocalPrefs.updatePrinterMetadata(this, printer);
+                LocalPrefs.updatePrinterMetadata(this, target);
             }
             mainHandler.post(() -> {
                 if (isFinishing()) return;
                 if (!st.ok) {
-                    txtStatusState.setText("Offline / Error: " + st.errorMessage);
+                    txtStatusState.setText("Offline");
                     txtStatusState.setTextColor(Color.parseColor("#C5221F"));
-                    txtStatusReasons.setText("");
+                    txtStatusReasons.setText(st.errorMessage != null ? st.errorMessage : "Cannot reach printer.");
+                    layoutInkBars.removeAllViews();
+                    layoutMaintBox.removeAllViews();
                     return;
                 }
                 txtStatusModel.setText(st.model);
-                txtStatusState.setText(st.stateText);
-                int stateColor = st.stateCode == 5 ? Color.parseColor("#C5221F")
-                        : (st.stateCode == 4 ? Color.parseColor("#003399") : Color.parseColor("#1E8E3E"));
-                txtStatusState.setTextColor(stateColor);
-
-                if (!st.stateReasons.isEmpty()) {
-                    txtStatusReasons.setText("Details: " + String.join(", ", st.stateReasons));
+                if (st.stateCode == 3) {
+                    txtStatusState.setText("Ready");
+                    txtStatusState.setTextColor(Color.BLACK);
+                    txtStatusReasons.setText("Ready to print.");
+                } else if (st.stateCode == 4) {
+                    txtStatusState.setText("Busy");
+                    txtStatusState.setTextColor(Color.parseColor("#002B80"));
+                    txtStatusReasons.setText("Printing or processing a job.");
+                } else if (st.stateCode == 5) {
+                    txtStatusState.setText("Attention");
+                    txtStatusState.setTextColor(Color.parseColor("#C5221F"));
+                    txtStatusReasons.setText(st.stateReasons.isEmpty()
+                            ? "Check printer display."
+                            : String.join(", ", st.stateReasons));
                 } else {
-                    txtStatusReasons.setText("Ready for printing & scanning");
+                    txtStatusState.setText("Ready");
+                    txtStatusState.setTextColor(Color.BLACK);
+                    txtStatusReasons.setText("Ready to print.");
                 }
 
                 layoutInkBars.removeAllViews();
-                if (st.inkLevels.isEmpty()) {
-                    TextView empty = new TextView(this);
-                    empty.setText("Ink level attributes were not reported by this printer.");
-                    empty.setTextColor(Color.parseColor("#5F6B7A"));
-                    layoutInkBars.addView(empty);
-                } else {
-                    for (PrinterInfo.InkLevel ink : st.inkLevels) {
-                        addInkBar(ink);
+                layoutMaintBox.removeAllViews();
+                boolean foundMaintBox = false;
+                for (PrinterInfo.InkLevel ink : st.inkLevels) {
+                    String lower = ink.name == null ? "" : ink.name.toLowerCase();
+                    if (lower.contains("maintenance") || lower.contains("waste")) {
+                        foundMaintBox = true;
+                        addSplitBar(layoutMaintBox, "", ink.level, "#B59E49");
+                    } else {
+                        String shortLabel = cleanInkLabel(ink.name);
+                        addSplitBar(layoutInkBars, shortLabel, ink.level, ink.colorHex);
                     }
+                }
+                if (layoutInkBars.getChildCount() == 0) {
+                    TextView empty = new TextView(this);
+                    empty.setText("Ink levels not reported by printer.");
+                    empty.setTextColor(Color.parseColor("#8E959E"));
+                    empty.setPadding(16, 16, 16, 16);
+                    layoutInkBars.addView(empty);
+                }
+                if (!foundMaintBox) {
+                    addSplitBar(layoutMaintBox, "", 0, "#B59E49");
                 }
             });
         });
     }
 
-    private void addInkBar(PrinterInfo.InkLevel ink) {
+    private String cleanInkLabel(String raw) {
+        if (raw == null) return "Ink";
+        String l = raw.toLowerCase();
+        if (l.contains("black") || l.contains("bk")) return "Black";
+        if (l.contains("cyan")) return "Cyan";
+        if (l.contains("magenta")) return "Magenta";
+        if (l.contains("yellow")) return "Yellow";
+        return raw;
+    }
+
+    private void addSplitBar(LinearLayout parent, String labelText, int level, String hexColor) {
+        float d = getResources().getDisplayMetrics().density;
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rlp.bottomMargin = (int) (12 * getResources().getDisplayMetrics().density);
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (34 * d));
+        rlp.bottomMargin = (int) (3 * d);
         row.setLayoutParams(rlp);
 
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        TextView name = new TextView(this);
-        name.setText(ink.name);
-        name.setTextColor(Color.parseColor("#1A1F2B"));
-        name.setTextSize(13f);
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        name.setLayoutParams(nlp);
-        header.addView(name);
+        // Left gray label block (matching screenshot)
+        TextView lbl = new TextView(this);
+        lbl.setText(labelText);
+        lbl.setTextColor(Color.parseColor("#222222"));
+        lbl.setTextSize(14f);
+        lbl.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        lbl.setBackgroundColor(Color.parseColor("#C2C2C2"));
+        lbl.setPadding(0, 0, (int) (10 * d), 0);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.44f);
+        row.addView(lbl, llp);
 
-        TextView pct = new TextView(this);
-        String pctText;
-        int barVal;
-        if (ink.level >= 0) {
-            pctText = ink.level + "%";
-            barVal = Math.min(100, ink.level);
-        } else if (ink.level == -3) {
-            pctText = "OK (Remaining)";
-            barVal = 100;
-        } else {
-            pctText = "Unknown";
-            barVal = 0;
+        // Right framed flat gauge bar
+        FrameLayout gauge = new FrameLayout(this);
+        GradientDrawable border = new GradientDrawable();
+        border.setColor(Color.WHITE);
+        border.setStroke((int) (1.2f * d), Color.parseColor("#BDBDBD"));
+        gauge.setBackground(border);
+        int pad = (int) (3 * d);
+        gauge.setPadding(pad, pad, pad, pad);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.56f);
+        row.addView(gauge, glp);
+
+        int pct = level == -3 ? 100 : Math.max(0, Math.min(100, level));
+        if (pct > 0) {
+            LinearLayout fillWrap = new LinearLayout(this);
+            fillWrap.setOrientation(LinearLayout.HORIZONTAL);
+            fillWrap.setWeightSum(100f);
+
+            View fill = new View(this);
+            int color;
+            try {
+                color = Color.parseColor(hexColor);
+            } catch (Exception e) {
+                color = Color.BLACK;
+            }
+            fill.setBackgroundColor(color);
+            fillWrap.addView(fill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, pct));
+            gauge.addView(fillWrap, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
-        pct.setText(pctText);
-        pct.setTextColor(Color.parseColor("#5F6B7A"));
-        pct.setTextSize(13f);
-        header.addView(pct);
-        row.addView(header);
 
-        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        pb.setMax(100);
-        pb.setProgress(barVal);
-        int color;
-        try {
-            color = Color.parseColor(ink.colorHex);
-        } catch (Exception e) {
-            color = Color.parseColor("#003399");
-        }
-        pb.setProgressTintList(ColorStateList.valueOf(color));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (int) (14 * getResources().getDisplayMetrics().density));
-        plp.topMargin = (int) (4 * getResources().getDisplayMetrics().density);
-        pb.setLayoutParams(plp);
-        row.addView(pb);
-
-        layoutInkBars.addView(row);
+        parent.addView(row);
     }
 
     private void printNozzleCheck() {
         if (printer == null) return;
-        Toast.makeText(this, "Generating & sending CMYK nozzle check...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Sending CMYK Nozzle Check...", Toast.LENGTH_SHORT).show();
         executor.execute(() -> {
             try {
                 byte[] pdf = PrintHelper.renderNozzleCheckPdf(printer.getDisplayModel());
                 IppClient.PrintOptions opts = new IppClient.PrintOptions();
-                opts.jobName = "CMYK Nozzle Check";
+                opts.jobName = "Nozzle Check";
                 opts.documentFormat = "application/pdf";
                 opts.copies = 1;
                 opts.media = "iso_a4_210x297mm";
@@ -190,7 +254,7 @@ public class StatusActivity extends AppCompatActivity {
                     if (finalRes.ok) {
                         Toast.makeText(this, "Nozzle check sent!", Toast.LENGTH_SHORT).show();
                     } else {
-                        Toast.makeText(this, "Direct IPP failed (" + finalRes.message + "), opening Android print dialog...", Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, "Direct IPP failed (" + finalRes.message + "), opening system print...", Toast.LENGTH_LONG).show();
                         PrintHelper.printViaAndroidManager(this, "Nozzle Check", pdf, PrintHelper.PAPER_A4, 1);
                     }
                 });
@@ -209,7 +273,7 @@ public class StatusActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (pendingAutoStatus && me.print.net.PrinterWifiHelper.isWifiConnected(this)) {
+        if (pendingAutoStatus && PrinterWifiHelper.isWifiConnected(this)) {
             pendingAutoStatus = false;
             loadStatus();
         }
