@@ -31,6 +31,10 @@ public class LocalPrefs {
     private static final String KEY_SET_QUALITY = "set_quality";
     private static final String KEY_SET_DUPLEX = "set_duplex";
     private static final String KEY_SET_SYSTEM_PRINT = "set_system_print";
+    private static final String KEY_SET_MEDIA_TYPE = "set_media_type";
+    private static final String KEY_SET_PAPER_SOURCE = "set_paper_source";
+    private static final String KEY_SET_PRINT_DATE = "set_print_date";
+    private static final String KEY_SET_AUTO_CORRECT = "set_auto_correct";
 
     public static class PrintSettings {
         public int paper = 0;
@@ -39,6 +43,10 @@ public class LocalPrefs {
         public int qualityIdx = 1;
         public int duplexIdx = 0;
         public boolean useSystemPrint = false;
+        public int mediaTypeIdx = 0;
+        public int paperSourceIdx = 0;
+        public boolean printDate = false;
+        public boolean autoCorrect = false;
     }
 
     public static void savePrintSettings(Context ctx, PrintSettings s) {
@@ -49,6 +57,10 @@ public class LocalPrefs {
                 .putInt(KEY_SET_QUALITY, s.qualityIdx)
                 .putInt(KEY_SET_DUPLEX, s.duplexIdx)
                 .putBoolean(KEY_SET_SYSTEM_PRINT, s.useSystemPrint)
+                .putInt(KEY_SET_MEDIA_TYPE, s.mediaTypeIdx)
+                .putInt(KEY_SET_PAPER_SOURCE, s.paperSourceIdx)
+                .putBoolean(KEY_SET_PRINT_DATE, s.printDate)
+                .putBoolean(KEY_SET_AUTO_CORRECT, s.autoCorrect)
                 .apply();
     }
 
@@ -61,6 +73,10 @@ public class LocalPrefs {
         s.qualityIdx = sp.getInt(KEY_SET_QUALITY, 1);
         s.duplexIdx = sp.getInt(KEY_SET_DUPLEX, 0);
         s.useSystemPrint = sp.getBoolean(KEY_SET_SYSTEM_PRINT, false);
+        s.mediaTypeIdx = sp.getInt(KEY_SET_MEDIA_TYPE, 0);
+        s.paperSourceIdx = sp.getInt(KEY_SET_PAPER_SOURCE, 0);
+        s.printDate = sp.getBoolean(KEY_SET_PRINT_DATE, false);
+        s.autoCorrect = sp.getBoolean(KEY_SET_AUTO_CORRECT, false);
         return s;
     }
 

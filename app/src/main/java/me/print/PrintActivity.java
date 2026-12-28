@@ -56,6 +56,10 @@ public class PrintActivity extends AppCompatActivity {
     private boolean grayscale = false;
     private int duplexIdx = 0; // 0=Off, 1=Long edge, 2=Short edge
     private int qualityIdx = 1; // 0=Draft, 1=Standard, 2=High
+    private int mediaTypeIdx = 0; // 0=Plain, 1=Glossy, 2=Matte
+    private int paperSourceIdx = 0; // 0=Automatic, 1=Main/Cassette, 2=Rear Feed
+    private boolean printDate = false;
+    private boolean autoCorrect = false;
     private boolean useSystemPrint = false;
     private boolean fillMode = false;
     private AlertDialog settingsDialog;
@@ -75,6 +79,10 @@ public class PrintActivity extends AppCompatActivity {
     };
     private static final String[] QUALITY_LABELS = new String[]{"Draft", "Standard", "High"};
     private static final String[] DUPLEX_LABELS = new String[]{"Off", "Long edge", "Short edge"};
+    private static final String[] MEDIA_TYPE_LABELS = new String[]{"Plain Paper", "Photo Paper Glossy", "Matte Paper"};
+    private static final String[] MEDIA_TYPE_IPP = new String[]{"stationery", "photographic-glossy", "stationery-coated"};
+    private static final String[] PAPER_SOURCE_LABELS = new String[]{"Automatic", "Cassette (Main)", "Rear Feed"};
+    private static final String[] PAPER_SOURCE_IPP = new String[]{"auto", "main", "rear"};
     private static final String[] NUP_LABELS = new String[]{
             "1 photo (Free Drag & Resize)", "2 photos per page (2-up)", "4 photos per page (4-up)"
     };
@@ -96,6 +104,10 @@ public class PrintActivity extends AppCompatActivity {
         grayscale = saved.grayscale;
         qualityIdx = saved.qualityIdx;
         duplexIdx = saved.duplexIdx;
+        mediaTypeIdx = saved.mediaTypeIdx;
+        paperSourceIdx = saved.paperSourceIdx;
+        printDate = saved.printDate;
+        autoCorrect = saved.autoCorrect;
         useSystemPrint = saved.useSystemPrint;
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
@@ -201,6 +213,10 @@ public class PrintActivity extends AppCompatActivity {
         s.grayscale = grayscale;
         s.qualityIdx = qualityIdx;
         s.duplexIdx = duplexIdx;
+        s.mediaTypeIdx = mediaTypeIdx;
+        s.paperSourceIdx = paperSourceIdx;
+        s.printDate = printDate;
+        s.autoCorrect = autoCorrect;
         s.useSystemPrint = useSystemPrint;
         LocalPrefs.savePrintSettings(this, s);
     }
@@ -251,11 +267,12 @@ public class PrintActivity extends AppCompatActivity {
         printCanvas.setBorderless(borderless);
         printCanvas.setGrayscale(grayscale);
         if (photosPerPage == 1 || photoList.size() == 1) {
-            loadedBitmap = photoList.get(0);
+            loadedBitmap = PrintHelper.applyPhotoEffects(photoList.get(0), autoCorrect, printDate);
             printCanvas.setBitmap(loadedBitmap, true);
         } else {
             int[] sz = printCanvas.getPageSizePts();
             Bitmap sheet = PrintHelper.renderNupSheet(photoList, photosPerPage, sz[0], sz[1], borderless, grayscale);
+            sheet = PrintHelper.applyPhotoEffects(sheet, autoCorrect, printDate);
             printCanvas.setBitmap(sheet, true);
         }
     }
@@ -484,6 +501,42 @@ public class PrintActivity extends AppCompatActivity {
                             reopenSettings();
                         }).show());
 
+        addSettingRow(list, "Media Type", MEDIA_TYPE_LABELS[mediaTypeIdx], v ->
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("Media Type")
+                        .setSingleChoiceItems(MEDIA_TYPE_LABELS, mediaTypeIdx, (d1, which) -> {
+                            mediaTypeIdx = which;
+                            persistSettings();
+                            d1.dismiss();
+                            reopenSettings();
+                        }).show());
+
+        addSettingRow(list, "Paper Source", PAPER_SOURCE_LABELS[paperSourceIdx], v ->
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("Paper Source")
+                        .setSingleChoiceItems(PAPER_SOURCE_LABELS, paperSourceIdx, (d1, which) -> {
+                            paperSourceIdx = which;
+                            persistSettings();
+                            d1.dismiss();
+                            reopenSettings();
+                        }).show());
+
+        if (!isPdf) {
+            addSettingRow(list, "Print Date", printDate ? "On" : "Off", v -> {
+                printDate = !printDate;
+                persistSettings();
+                refreshPhotoCanvas();
+                reopenSettings();
+            });
+
+            addSettingRow(list, "Auto Correct", autoCorrect ? "On" : "Off", v -> {
+                autoCorrect = !autoCorrect;
+                persistSettings();
+                refreshPhotoCanvas();
+                reopenSettings();
+            });
+        }
+
         addSettingRow(list, "Print Method", useSystemPrint ? "Android Print Service" : "Direct Wi-Fi IPP", v -> {
             String[] opts = new String[]{"Direct Wi-Fi IPP", "Android Print Service"};
             new MaterialAlertDialogBuilder(this)
@@ -605,6 +658,8 @@ public class PrintActivity extends AppCompatActivity {
         opts.sides = duplexIdx == 1 ? "two-sided-long-edge"
                 : (duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");
         opts.quality = qualityIdx == 0 ? 3 : (qualityIdx == 2 ? 5 : 4);
+        opts.mediaType = MEDIA_TYPE_IPP[mediaTypeIdx];
+        opts.mediaSource = PAPER_SOURCE_IPP[paperSourceIdx];
 
         executor.execute(() -> {
             try {

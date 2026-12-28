@@ -44,6 +44,8 @@ public class IppClient {
         public String sides = "one-sided";
         public String colorMode = "color";
         public int quality = 4; // 3=draft, 4=normal, 5=high
+        public String mediaType = ""; // optional: stationery, photographic-glossy, stationery-coated
+        public String mediaSource = ""; // optional: auto, main, rear
     }
 
     public static final int IPP_FORMAT_NOT_SUPPORTED = 0x040A;
@@ -152,6 +154,12 @@ public class IppClient {
             if (opts.colorMode != null && !opts.colorMode.isEmpty()) {
                 writeStringAttr(out, VAL_KEYWORD, "print-color-mode", opts.colorMode);
             }
+            if (opts.mediaSource != null && !opts.mediaSource.isEmpty() && !"auto".equals(opts.mediaSource)) {
+                writeStringAttr(out, VAL_KEYWORD, "media-source", opts.mediaSource);
+            }
+            if (opts.mediaType != null && !opts.mediaType.isEmpty()) {
+                writeStringAttr(out, VAL_KEYWORD, "media-type", opts.mediaType);
+            }
             writeIntAttr(out, VAL_ENUM, "print-quality", opts.quality);
 
             out.writeByte(TAG_END);
@@ -173,13 +181,18 @@ public class IppClient {
 
             // Edge case: some Epson models return 0x040B (attributes-or-values-not-supported)
             // when `sides` is sent with a single-page JPEG job. Retry with minimal job attributes.
-            if (!result.ok && parsed.statusCode == 0x040B && opts.sides != null && !opts.sides.isEmpty()) {
+            if (!result.ok && parsed.statusCode == 0x040B &&
+                    ((opts.sides != null && !opts.sides.isEmpty())
+                            || (opts.mediaSource != null && !opts.mediaSource.isEmpty())
+                            || (opts.mediaType != null && !opts.mediaType.isEmpty()))) {
                 PrintOptions minimal = new PrintOptions();
                 minimal.jobName = opts.jobName;
                 minimal.documentFormat = opts.documentFormat;
                 minimal.copies = opts.copies;
                 minimal.media = opts.media;
                 minimal.sides = "";
+                minimal.mediaSource = "";
+                minimal.mediaType = "";
                 minimal.colorMode = opts.colorMode;
                 minimal.quality = opts.quality;
                 return printJobWithRetry(printer, documentBytes, minimal, busyAttempt);

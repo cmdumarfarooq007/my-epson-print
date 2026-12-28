@@ -91,6 +91,44 @@ public class PrintHelper {
         }
     }
 
+    public static Bitmap applyPhotoEffects(Bitmap src, boolean autoCorrect, boolean printDate) {
+        if (src == null || (!autoCorrect && !printDate)) return src;
+        Bitmap out = src.copy(Bitmap.Config.ARGB_8888, true);
+        Canvas c = new Canvas(out);
+        if (autoCorrect) {
+            Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+            float contrast = 1.12f;
+            float brightness = 6f;
+            float t = (-0.5f * contrast + 0.5f) * 255f + brightness;
+            android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix(new float[]{
+                    contrast, 0, 0, 0, t,
+                    0, contrast, 0, 0, t,
+                    0, 0, contrast, 0, t,
+                    0, 0, 0, 1, 0
+            });
+            p.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+            c.drawBitmap(src, 0, 0, p);
+        }
+        if (printDate) {
+            String dateStr = new SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(new Date());
+            float textSize = Math.max(20f, Math.min(src.getWidth(), src.getHeight()) * 0.035f);
+            float pad = textSize * 0.7f;
+            Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            stroke.setTextSize(textSize);
+            stroke.setColor(Color.BLACK);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(Math.max(2f, textSize * 0.14f));
+            stroke.setTextAlign(Paint.Align.RIGHT);
+            Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            fill.setTextSize(textSize);
+            fill.setColor(Color.rgb(255, 220, 120));
+            fill.setTextAlign(Paint.Align.RIGHT);
+            c.drawText(dateStr, out.getWidth() - pad, out.getHeight() - pad, stroke);
+            c.drawText(dateStr, out.getWidth() - pad, out.getHeight() - pad, fill);
+        }
+        return out;
+    }
+
     public static byte[] renderBitmapToJpegPlaced(Bitmap bmp, int pageW, int pageH, RectF destRect,
                                                   boolean borderless, boolean grayscale) throws IOException {
         // Render at ~200 DPI (scale points 1/72 in -> pixels)

@@ -161,6 +161,14 @@
                             android:layout_marginStart="6dp"
                             android:text="Print Copy" />
                     </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnSaveScan"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Save to Downloads" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

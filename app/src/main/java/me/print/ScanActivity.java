@@ -78,6 +78,7 @@ public class ScanActivity extends AppCompatActivity {
         btnStartScan.setOnClickListener(v -> startScan());
         findViewById(R.id.btnShareScan).setOnClickListener(v -> shareLastScan());
         findViewById(R.id.btnPrintScan).setOnClickListener(v -> printLastScan());
+        findViewById(R.id.btnSaveScan).setOnClickListener(v -> saveToDownloads());
 
         if (printer != null) {
             checkCapabilities();
@@ -194,6 +195,31 @@ public class ScanActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    private void saveToDownloads() {
+        if (lastScanFile == null || !lastScanFile.exists()) return;
+        try {
+            android.content.ContentValues values = new android.content.ContentValues();
+            values.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, lastScanFile.getName());
+            values.put(android.provider.MediaStore.Downloads.MIME_TYPE, lastScanMime);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                values.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/MyEpsonPrint");
+                Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new Exception("Could not create Downloads entry");
+                try (java.io.InputStream in = new java.io.FileInputStream(lastScanFile);
+                     java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                Toast.makeText(this, "Saved to Downloads/MyEpsonPrint/" + lastScanFile.getName(), Toast.LENGTH_LONG).show();
+            } else {
+                shareLastScan();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void shareLastScan() {
