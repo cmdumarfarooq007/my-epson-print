@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">My Epson Print</string>
+    <string name="title_print">Print Preview</string>
+    <string name="title_scan">Scan (eSCL)</string>
+    <string name="title_status">Status &amp; Maintenance</string>
+    <string name="no_printer">No printer selected</string>
+    <string name="tap_to_select">Tap to discover L6460 / L6390 or enter IP</string>
+</resources>

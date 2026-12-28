@@ -1,0 +1,245 @@
+package me.print.print;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ImageDecoder;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.pdf.PdfDocument;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import android.print.PageRange;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintDocumentInfo;
+import android.print.PrintManager;
+import java.io.ByteArrayOutputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+public class PrintHelper {
+
+    public static final int PAPER_A4 = 0;
+    public static final int PAPER_LETTER = 1;
+    public static final int PAPER_4X6 = 2;
+
+    public static class LayoutSpec {
+        public int paper = PAPER_A4;
+        public boolean borderless = false;
+        public boolean cropToFill = false;
+        public boolean grayscale = false;
+    }
+
+    public static int[] getPageSizePts(int paper) {
+        // 1 pt = 1/72 inch
+        switch (paper) {
+            case PAPER_LETTER: return new int[]{612, 792};
+            case PAPER_4X6: return new int[]{288, 432};
+            case PAPER_A4:
+            default: return new int[]{595, 842};
+        }
+    }
+
+    public static String getIppMediaKeyword(int paper) {
+        switch (paper) {
+            case PAPER_LETTER: return "na_letter_8.5x11in";
+            case PAPER_4X6: return "na_index-4x6_4x6in";
+            case PAPER_A4:
+            default: return "iso_a4_210x297mm";
+        }
+    }
+
+    public static PrintAttributes.MediaSize getAndroidMediaSize(int paper) {
+        switch (paper) {
+            case PAPER_LETTER: return PrintAttributes.MediaSize.NA_LETTER;
+            case PAPER_4X6: return PrintAttributes.MediaSize.NA_INDEX_4X6;
+            case PAPER_A4:
+            default: return PrintAttributes.MediaSize.ISO_A4;
+        }
+    }
+
+    public static Bitmap decodeBitmap(Context ctx, Uri uri, int maxDim) throws IOException {
+        return ImageDecoder.decodeBitmap(
+                ImageDecoder.createSource(ctx.getContentResolver(), uri),
+                (decoder, info, source) -> {
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int big = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                    if (big > maxDim) {
+                        decoder.setTargetSampleSize(Math.max(1, big / maxDim));
+                    }
+                }
+        );
+    }
+
+    public static byte[] readUriBytes(Context ctx, Uri uri) throws IOException {
+        try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("Cannot open selected file");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    public static byte[] renderBitmapToPdf(Bitmap bmp, LayoutSpec spec) throws IOException {
+        int[] sz = getPageSizePts(spec.paper);
+        int pw = sz[0], ph = sz[1];
+        // Auto-rotate page for landscape photos on photo/A4 paper
+        if (bmp.getWidth() > bmp.getHeight() && pw < ph) {
+            int tmp = pw;
+            pw = ph;
+            ph = tmp;
+        }
+
+        PdfDocument doc = new PdfDocument();
+        PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pw, ph, 1).create();
+        PdfDocument.Page page = doc.startPage(info);
+        Canvas canvas = page.getCanvas();
+        canvas.drawColor(Color.WHITE);
+
+        float margin = spec.borderless ? 0f : 24f;
+        RectF area = new RectF(margin, margin, pw - margin, ph - margin);
+
+        float sx = area.width() / bmp.getWidth();
+        float sy = area.height() / bmp.getHeight();
+        float scale = spec.cropToFill ? Math.max(sx, sy) : Math.min(sx, sy);
+        float w = bmp.getWidth() * scale;
+        float h = bmp.getHeight() * scale;
+        float x = area.centerX() - w / 2f;
+        float y = area.centerY() - h / 2f;
+
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        if (spec.grayscale) {
+            android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+            cm.setSaturation(0f);
+            paint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+        }
+
+        canvas.save();
+        canvas.clipRect(area);
+        canvas.drawBitmap(bmp, null, new RectF(x, y, x + w, y + h), paint);
+        canvas.restore();
+
+        doc.finishPage(page);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        doc.writeTo(out);
+        doc.close();
+        return out.toByteArray();
+    }
+
+    /**
+     * Generates an Epson-style CMYK nozzle check & printhead diagnostic page as PDF bytes.
+     */
+    public static byte[] renderNozzleCheckPdf(String printerName) throws IOException {
+        PdfDocument doc = new PdfDocument();
+        PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(595, 842, 1).create();
+        PdfDocument.Page page = doc.startPage(info);
+        Canvas c = page.getCanvas();
+        c.drawColor(Color.WHITE);
+
+        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        text.setColor(Color.BLACK);
+        text.setTextSize(18f);
+        text.setFakeBoldText(true);
+        c.drawText("My Epson Print — Nozzle Check Pattern", 40, 56, text);
+
+        text.setFakeBoldText(false);
+        text.setTextSize(11f);
+        String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date());
+        c.drawText("Printer: " + (printerName == null ? "Unknown" : printerName) + "   |   " + ts, 40, 78, text);
+        c.drawText("If any stepped lines have gaps, run Head Cleaning from Printer Maintenance / Web Config.", 40, 96, text);
+
+        int[] colors = new int[]{
+                Color.rgb(0, 0, 0),       // Black
+                Color.rgb(0, 174, 239),   // Cyan
+                Color.rgb(236, 0, 140),   // Magenta
+                Color.rgb(255, 210, 0)    // Yellow
+        };
+        String[] labels = new String[]{"BLACK (BK)", "CYAN (C)", "MAGENTA (M)", "YELLOW (Y)"};
+
+        Paint bar = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bar.setStrokeWidth(2.2f);
+        float y = 140f;
+        for (int i = 0; i < colors.length; i++) {
+            text.setTextSize(12f);
+            text.setFakeBoldText(true);
+            text.setColor(Color.DKGRAY);
+            c.drawText(labels[i], 40, y, text);
+
+            bar.setColor(colors[i]);
+            // Draw stepped diagonal nozzle grid
+            for (int col = 0; col < 10; col++) {
+                float sx = 140 + col * 40;
+                for (int row = 0; row < 4; row++) {
+                    float sy = y - 10 + row * 8;
+                    c.drawLine(sx, sy, sx + 28, sy, bar);
+                }
+            }
+            // Solid ink bar
+            bar.setStyle(Paint.Style.FILL);
+            c.drawRect(40, y + 32, 540, y + 52, bar);
+            y += 110f;
+        }
+
+        // Bottom alignment crosshairs
+        Paint line = new Paint();
+        line.setColor(Color.BLACK);
+        line.setStrokeWidth(1f);
+        c.drawLine(40, 620, 555, 620, line);
+        text.setColor(Color.BLACK);
+        text.setFakeBoldText(false);
+        text.setTextSize(11f);
+        c.drawText("Fine Lines Check (should be continuous with no banding):", 40, 646, text);
+        for (int i = 0; i < 6; i++) {
+            float ly = 668 + i * 16;
+            c.drawLine(40, ly, 555, ly, line);
+        }
+
+        doc.finishPage(page);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        doc.writeTo(out);
+        doc.close();
+        return out.toByteArray();
+    }
+
+    public static void printViaAndroidManager(Context ctx, String jobName, byte[] pdfBytes, int paper, int copies) {
+        PrintManager pm = (PrintManager) ctx.getSystemService(Context.PRINT_SERVICE);
+        if (pm == null) return;
+        PrintAttributes attrs = new PrintAttributes.Builder()
+                .setMediaSize(getAndroidMediaSize(paper))
+                .build();
+        pm.print(jobName, new PrintDocumentAdapter() {
+            @Override
+            public void onLayout(PrintAttributes oldAttributes, PrintAttributes newAttributes,
+                                 CancellationSignal cancellationSignal, LayoutResultCallback callback, Bundle extras) {
+                PrintDocumentInfo info = new PrintDocumentInfo.Builder(jobName + ".pdf")
+                        .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                        .build();
+                callback.onLayoutFinished(info, !newAttributes.equals(oldAttributes));
+            }
+
+            @Override
+            public void onWrite(PageRange[] pages, ParcelFileDescriptor destination,
+                                CancellationSignal cancellationSignal, WriteResultCallback callback) {
+                try (OutputStream out = new FileOutputStream(destination.getFileDescriptor())) {
+                    out.write(pdfBytes);
+                    out.flush();
+                    callback.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
+                } catch (Exception e) {
+                    callback.onWriteFailed(e.getMessage());
+                }
+            }
+        }, attrs);
+    }
+}

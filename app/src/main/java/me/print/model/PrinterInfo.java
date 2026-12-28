@@ -1,0 +1,78 @@
+package me.print.model;
+
+import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
+
+public class PrinterInfo implements Serializable {
+    public String name;
+    public String host;
+    public int ippPort = 631;
+    public String ippPath = "/ipp/print";
+    public int esclPort = 80;
+    public String esclPath = "/eSCL";
+    public boolean supportsScan = false;
+    public boolean supportsPrint = true;
+    public boolean isSaved = false;
+
+    public PrinterInfo() {}
+
+    public PrinterInfo(String name, String host) {
+        this.name = name;
+        this.host = host;
+    }
+
+    public String getIppHttpUrl() {
+        String p = ippPath.startsWith("/") ? ippPath : "/" + ippPath;
+        return "http://" + host + ":" + ippPort + p;
+    }
+
+    public String getIppUri() {
+        String p = ippPath.startsWith("/") ? ippPath : "/" + ippPath;
+        return "ipp://" + host + ":" + ippPort + p;
+    }
+
+    public String getEsclBaseUrl() {
+        String p = esclPath.startsWith("/") ? esclPath : "/" + esclPath;
+        if (p.endsWith("/")) p = p.substring(0, p.length() - 1);
+        return "http://" + host + ":" + esclPort + p;
+    }
+
+    public String getWebConfigUrl() {
+        return "http://" + host + "/";
+    }
+
+    public String getDisplayModel() {
+        if (name != null && !name.isEmpty()) return name;
+        return "Epson Printer (" + host + ")";
+    }
+
+    public boolean isKnownEcoTank() {
+        String lower = (name == null ? "" : name).toLowerCase();
+        return lower.contains("l6460") || lower.contains("l6390") || lower.contains("epson");
+    }
+
+    public static class PrinterStatus {
+        public String model = "";
+        public int stateCode = 0; // 3=idle, 4=processing, 5=stopped
+        public String stateText = "Unknown";
+        public List<String> stateReasons = new ArrayList<>();
+        public List<InkLevel> inkLevels = new ArrayList<>();
+        public List<String> supportedFormats = new ArrayList<>();
+        public List<String> supportedSides = new ArrayList<>();
+        public String errorMessage = null;
+        public boolean ok = false;
+    }
+
+    public static class InkLevel {
+        public String name;
+        public int level; // 0-100, or -1/-2/-3 unknown
+        public String colorHex;
+
+        public InkLevel(String name, int level, String colorHex) {
+            this.name = name;
+            this.level = level;
+            this.colorHex = colorHex;
+        }
+    }
+}

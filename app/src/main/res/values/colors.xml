@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="epson_blue">#003399</color>
+    <color name="epson_blue_light">#E8EEFA</color>
+    <color name="epson_accent">#0066CC</color>
+    <color name="bg_surface">#F4F6FA</color>
+    <color name="card_white">#FFFFFF</color>
+    <color name="text_primary">#1A1F2B</color>
+    <color name="text_secondary">#5F6B7A</color>
+    <color name="divider">#E2E7EF</color>
+    <color name="status_ok">#1E8E3E</color>
+    <color name="status_ok_bg">#E6F4EA</color>
+    <color name="status_warn">#B06000</color>
+    <color name="status_warn_bg">#FEF7E0</color>
+    <color name="status_err">#C5221F</color>
+    <color name="status_err_bg">#FCE8E6</color>
+    <color name="tile_photo_bg">#E8F0FE</color>
+    <color name="tile_doc_bg">#E6F4EA</color>
+    <color name="tile_scan_bg">#F3E8FD</color>
+    <color name="tile_maint_bg">#FEF7E0</color>
+</resources>

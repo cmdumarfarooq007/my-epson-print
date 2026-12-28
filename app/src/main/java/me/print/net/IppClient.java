@@ -1,0 +1,308 @@
+package me.print.net;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import me.print.model.PrinterInfo;
+
+/**
+ * Minimal RFC 8010/8011 IPP client for Epson EcoTank L6460 / L6390 and other AirPrint/IPP printers.
+ */
+public class IppClient {
+    private static final short IPP_OP_PRINT_JOB = 0x0002;
+    private static final short IPP_OP_GET_PRINTER_ATTRIBUTES = 0x000B;
+
+    private static final byte TAG_OPERATION = 0x01;
+    private static final byte TAG_JOB = 0x02;
+    private static final byte TAG_END = 0x03;
+
+    private static final byte VAL_INTEGER = 0x21;
+    private static final byte VAL_ENUM = 0x23;
+    private static final byte VAL_TEXT_NO_LANG = 0x41;
+    private static final byte VAL_NAME_NO_LANG = 0x42;
+    private static final byte VAL_KEYWORD = 0x44;
+    private static final byte VAL_URI = 0x45;
+    private static final byte VAL_CHARSET = 0x47;
+    private static final byte VAL_NATURAL_LANG = 0x48;
+    private static final byte VAL_MIME = 0x49;
+
+    public static class PrintOptions {
+        public String jobName = "My Epson Print";
+        public String documentFormat = "application/pdf";
+        public int copies = 1;
+        public String media = "iso_a4_210x297mm";
+        public String sides = "one-sided";
+        public String colorMode = "color";
+        public int quality = 4; // 3=draft, 4=normal, 5=high
+    }
+
+    public static class PrintResult {
+        public boolean ok;
+        public int ippStatus;
+        public String message;
+    }
+
+    public static PrinterInfo.PrinterStatus getPrinterStatus(PrinterInfo printer) {
+        PrinterInfo.PrinterStatus status = new PrinterInfo.PrinterStatus();
+        try {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(buf);
+            out.writeByte(2); // IPP major version
+            out.writeByte(0); // IPP minor version
+            out.writeShort(IPP_OP_GET_PRINTER_ATTRIBUTES);
+            out.writeInt(1); // request id
+
+            out.writeByte(TAG_OPERATION);
+            writeStringAttr(out, VAL_CHARSET, "attributes-charset", "utf-8");
+            writeStringAttr(out, VAL_NATURAL_LANG, "attributes-natural-language", "en");
+            writeStringAttr(out, VAL_URI, "printer-uri", printer.getIppUri());
+            writeStringAttr(out, VAL_KEYWORD, "requested-attributes", "printer-make-and-model");
+            writeAdditionalString(out, VAL_KEYWORD, "printer-state");
+            writeAdditionalString(out, VAL_KEYWORD, "printer-state-reasons");
+            writeAdditionalString(out, VAL_KEYWORD, "marker-names");
+            writeAdditionalString(out, VAL_KEYWORD, "marker-levels");
+            writeAdditionalString(out, VAL_KEYWORD, "marker-colors");
+            writeAdditionalString(out, VAL_KEYWORD, "document-format-supported");
+            writeAdditionalString(out, VAL_KEYWORD, "sides-supported");
+            out.writeByte(TAG_END);
+
+            byte[] response = postIpp(printer.getIppHttpUrl(), buf.toByteArray(), 6000, 8000);
+            if (response.length < 8) {
+                status.errorMessage = "Empty IPP response";
+                return status;
+            }
+            IppResponse parsed = parseResponse(response);
+            status.ok = parsed.statusCode < 0x0400;
+            status.model = parsed.firstString("printer-make-and-model", printer.getDisplayModel());
+            status.stateCode = parsed.firstInt("printer-state", 0);
+            switch (status.stateCode) {
+                case 3: status.stateText = "Ready (Idle)"; break;
+                case 4: status.stateText = "Printing"; break;
+                case 5: status.stateText = "Attention / Stopped"; break;
+                default: status.stateText = "Online"; break;
+            }
+            status.stateReasons = parsed.getStrings("printer-state-reasons");
+            status.supportedFormats = parsed.getStrings("document-format-supported");
+            status.supportedSides = parsed.getStrings("sides-supported");
+
+            List<String> names = parsed.getStrings("marker-names");
+            List<Integer> levels = parsed.getInts("marker-levels");
+            List<String> colors = parsed.getStrings("marker-colors");
+            int count = Math.max(names.size(), levels.size());
+            for (int i = 0; i < count; i++) {
+                String n = i < names.size() ? names.get(i) : ("Tank " + (i + 1));
+                int lvl = i < levels.size() ? levels.get(i) : -1;
+                String hex = i < colors.size() ? colors.get(i) : guessColor(n);
+                if (hex == null || !hex.startsWith("#")) hex = guessColor(n);
+                status.inkLevels.add(new PrinterInfo.InkLevel(n, lvl, hex));
+            }
+            if (!status.ok) {
+                status.errorMessage = "IPP error 0x" + Integer.toHexString(parsed.statusCode);
+            }
+        } catch (Exception e) {
+            status.ok = false;
+            status.errorMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+        }
+        return status;
+    }
+
+    public static PrintResult printJob(PrinterInfo printer, byte[] documentBytes, PrintOptions opts) {
+        PrintResult result = new PrintResult();
+        try {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream(documentBytes.length + 512);
+            DataOutputStream out = new DataOutputStream(buf);
+            out.writeByte(2);
+            out.writeByte(0);
+            out.writeShort(IPP_OP_PRINT_JOB);
+            out.writeInt(2);
+
+            out.writeByte(TAG_OPERATION);
+            writeStringAttr(out, VAL_CHARSET, "attributes-charset", "utf-8");
+            writeStringAttr(out, VAL_NATURAL_LANG, "attributes-natural-language", "en");
+            writeStringAttr(out, VAL_URI, "printer-uri", printer.getIppUri());
+            writeStringAttr(out, VAL_NAME_NO_LANG, "requesting-user-name", "MyEpsonPrint");
+            writeStringAttr(out, VAL_NAME_NO_LANG, "job-name", opts.jobName);
+            writeStringAttr(out, VAL_MIME, "document-format", opts.documentFormat);
+
+            out.writeByte(TAG_JOB);
+            writeIntAttr(out, VAL_INTEGER, "copies", Math.max(1, opts.copies));
+            if (opts.media != null && !opts.media.isEmpty()) {
+                writeStringAttr(out, VAL_KEYWORD, "media", opts.media);
+            }
+            if (opts.sides != null && !opts.sides.isEmpty()) {
+                writeStringAttr(out, VAL_KEYWORD, "sides", opts.sides);
+            }
+            if (opts.colorMode != null && !opts.colorMode.isEmpty()) {
+                writeStringAttr(out, VAL_KEYWORD, "print-color-mode", opts.colorMode);
+            }
+            writeIntAttr(out, VAL_ENUM, "print-quality", opts.quality);
+
+            out.writeByte(TAG_END);
+            out.write(documentBytes);
+
+            byte[] response = postIpp(printer.getIppHttpUrl(), buf.toByteArray(), 8000, 30000);
+            IppResponse parsed = parseResponse(response);
+            result.ippStatus = parsed.statusCode;
+            result.ok = parsed.statusCode < 0x0400;
+            String msg = parsed.firstString("status-message", "");
+            if (result.ok) {
+                result.message = msg.isEmpty() ? "Sent to " + printer.getDisplayModel() : msg;
+            } else {
+                result.message = "IPP error 0x" + Integer.toHexString(parsed.statusCode)
+                        + (msg.isEmpty() ? "" : ": " + msg);
+            }
+        } catch (Exception e) {
+            result.ok = false;
+            result.message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+        }
+        return result;
+    }
+
+    private static byte[] postIpp(String urlStr, byte[] payload, int connectTimeout, int readTimeout) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(connectTimeout);
+        conn.setReadTimeout(readTimeout);
+        conn.setRequestProperty("Content-Type", "application/ipp");
+        conn.setFixedLengthStreamingMode(payload.length);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(payload);
+            os.flush();
+        }
+        int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+        if (is == null) throw new IOException("HTTP " + code + " from printer");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] tmp = new byte[4096];
+        int n;
+        while ((n = is.read(tmp)) != -1) out.write(tmp, 0, n);
+        is.close();
+        conn.disconnect();
+        if (code >= 400) throw new IOException("HTTP " + code + " from printer");
+        return out.toByteArray();
+    }
+
+    private static void writeStringAttr(DataOutputStream out, byte tag, String name, String val) throws IOException {
+        byte[] nb = name.getBytes(StandardCharsets.UTF_8);
+        byte[] vb = val.getBytes(StandardCharsets.UTF_8);
+        out.writeByte(tag);
+        out.writeShort(nb.length);
+        out.write(nb);
+        out.writeShort(vb.length);
+        out.write(vb);
+    }
+
+    private static void writeAdditionalString(DataOutputStream out, byte tag, String val) throws IOException {
+        byte[] vb = val.getBytes(StandardCharsets.UTF_8);
+        out.writeByte(tag);
+        out.writeShort(0);
+        out.writeShort(vb.length);
+        out.write(vb);
+    }
+
+    private static void writeIntAttr(DataOutputStream out, byte tag, String name, int val) throws IOException {
+        byte[] nb = name.getBytes(StandardCharsets.UTF_8);
+        out.writeByte(tag);
+        out.writeShort(nb.length);
+        out.write(nb);
+        out.writeShort(4);
+        out.writeInt(val);
+    }
+
+    private static String guessColor(String name) {
+        if (name == null) return "#607D8B";
+        String l = name.toLowerCase();
+        if (l.contains("cyan")) return "#00AEEF";
+        if (l.contains("magenta")) return "#EC008C";
+        if (l.contains("yellow")) return "#FFD200";
+        if (l.contains("black") || l.contains("bk") || l.contains("k")) return "#212121";
+        return "#607D8B";
+    }
+
+    private static class IppResponse {
+        int statusCode;
+        Map<String, List<String>> strings = new HashMap<>();
+        Map<String, List<Integer>> ints = new HashMap<>();
+
+        String firstString(String key, String fallback) {
+            List<String> list = strings.get(key);
+            return (list != null && !list.isEmpty()) ? list.get(0) : fallback;
+        }
+
+        int firstInt(String key, int fallback) {
+            List<Integer> list = ints.get(key);
+            return (list != null && !list.isEmpty()) ? list.get(0) : fallback;
+        }
+
+        List<String> getStrings(String key) {
+            List<String> list = strings.get(key);
+            return list != null ? list : new ArrayList<>();
+        }
+
+        List<Integer> getInts(String key) {
+            List<Integer> list = ints.get(key);
+            return list != null ? list : new ArrayList<>();
+        }
+    }
+
+    private static IppResponse parseResponse(byte[] data) throws IOException {
+        IppResponse res = new IppResponse();
+        DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(data));
+        in.readUnsignedByte(); // major
+        in.readUnsignedByte(); // minor
+        res.statusCode = in.readUnsignedShort();
+        in.readInt(); // request id
+
+        String lastName = "";
+        while (in.available() > 0) {
+            int tag = in.readUnsignedByte();
+            if (tag == TAG_END) break;
+            if (tag < 0x10) {
+                lastName = "";
+                continue;
+            }
+            if (in.available() < 2) break;
+            int nameLen = in.readUnsignedShort();
+            if (nameLen > 0) {
+                byte[] nb = new byte[nameLen];
+                in.readFully(nb);
+                lastName = new String(nb, StandardCharsets.UTF_8);
+            }
+            if (in.available() < 2) break;
+            int valLen = in.readUnsignedShort();
+            byte[] vb = new byte[valLen];
+            in.readFully(vb);
+
+            if (tag == VAL_INTEGER || tag == VAL_ENUM) {
+                if (valLen == 4) {
+                    int v = ((vb[0] & 0xFF) << 24) | ((vb[1] & 0xFF) << 16)
+                            | ((vb[2] & 0xFF) << 8) | (vb[3] & 0xFF);
+                    res.ints.computeIfAbsent(lastName, k -> new ArrayList<>()).add(v);
+                }
+            } else if (tag == VAL_TEXT_NO_LANG || tag == VAL_NAME_NO_LANG
+                    || tag == VAL_KEYWORD || tag == VAL_URI
+                    || tag == VAL_CHARSET || tag == VAL_NATURAL_LANG || tag == VAL_MIME) {
+                String s = new String(vb, StandardCharsets.UTF_8);
+                res.strings.computeIfAbsent(lastName, k -> new ArrayList<>()).add(s);
+            } else if (tag == 0x41 || tag == 0x35 || tag == 0x36) {
+                // textWithLanguage / nameWithLanguage fallback
+                if (valLen >= 4) {
+                    String s = new String(vb, StandardCharsets.UTF_8);
+                    res.strings.computeIfAbsent(lastName, k -> new ArrayList<>()).add(s);
+                }
+            }
+        }
+        return res;
+    }
+}

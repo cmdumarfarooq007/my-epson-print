@@ -1,0 +1,190 @@
+package me.print;
+
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.ImageView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.FileProvider;
+import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.button.MaterialButton;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import me.print.model.PrinterInfo;
+import me.print.net.EsclClient;
+import me.print.net.LocalPrefs;
+
+public class ScanActivity extends AppCompatActivity {
+    private PrinterInfo printer;
+    private TextView txtScannerCap, txtScanStatus, txtScanInfo;
+    private Spinner spSource, spScanColor, spDpi, spFormat;
+    private MaterialButton btnStartScan;
+    private View cardScanResult;
+    private ImageView imgScanned;
+
+    private File lastScanFile;
+    private String lastScanMime = "image/jpeg";
+
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_scan);
+
+        MaterialToolbar toolbar = findViewById(R.id.toolbar);
+        toolbar.setNavigationIcon(androidx.appcompat.R.drawable.abc_ic_ab_back_material);
+        toolbar.setNavigationOnClickListener(v -> finish());
+
+        printer = (PrinterInfo) getIntent().getSerializableExtra("printer");
+        if (printer == null) printer = LocalPrefs.loadPrinter(this);
+
+        txtScannerCap = findViewById(R.id.txtScannerCap);
+        txtScanStatus = findViewById(R.id.txtScanStatus);
+        txtScanInfo = findViewById(R.id.txtScanInfo);
+        spSource = findViewById(R.id.spSource);
+        spScanColor = findViewById(R.id.spScanColor);
+        spDpi = findViewById(R.id.spDpi);
+        spFormat = findViewById(R.id.spFormat);
+        btnStartScan = findViewById(R.id.btnStartScan);
+        cardScanResult = findViewById(R.id.cardScanResult);
+        imgScanned = findViewById(R.id.imgScanned);
+
+        spSource.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Flatbed (Glass)", "ADF (Document Feeder)"}));
+        spScanColor.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Color", "Grayscale", "Black & White"}));
+        spDpi.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"150 DPI (Fast)", "300 DPI (Standard)", "600 DPI (High)"}));
+        spDpi.setSelection(1);
+        spFormat.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"JPEG Image (.jpg)", "PDF Document (.pdf)"}));
+
+        btnStartScan.setOnClickListener(v -> startScan());
+        findViewById(R.id.btnShareScan).setOnClickListener(v -> shareLastScan());
+        findViewById(R.id.btnPrintScan).setOnClickListener(v -> printLastScan());
+
+        if (printer != null) {
+            checkCapabilities();
+        } else {
+            txtScannerCap.setText("No printer selected.");
+            btnStartScan.setEnabled(false);
+        }
+    }
+
+    private void checkCapabilities() {
+        executor.execute(() -> {
+            EsclClient.ScanCapabilities caps = EsclClient.getCapabilities(printer);
+            mainHandler.post(() -> {
+                if (isFinishing()) return;
+                if (caps.available) {
+                    printer.esclPort = caps.workingPort;
+                    LocalPrefs.savePrinter(this, printer);
+                    String model = caps.makeAndModel.isEmpty() ? printer.getDisplayModel() : caps.makeAndModel;
+                    txtScannerCap.setText("Ready: " + model
+                            + (caps.hasAdf ? " (Flatbed + ADF)" : " (Flatbed)"));
+                } else {
+                    txtScannerCap.setText("eSCL scanner check: " + caps.error);
+                }
+            });
+        });
+    }
+
+    private void startScan() {
+        if (printer == null) return;
+        btnStartScan.setEnabled(false);
+        txtScanStatus.setText("Scanning from " + printer.getDisplayModel() + "...");
+
+        EsclClient.ScanOptions opts = new EsclClient.ScanOptions();
+        opts.inputSource = spSource.getSelectedItemPosition() == 1 ? "Feeder" : "Platen";
+        int cIdx = spScanColor.getSelectedItemPosition();
+        opts.colorMode = cIdx == 1 ? "Grayscale8" : (cIdx == 2 ? "BlackAndWhite1" : "RGB24");
+        int dIdx = spDpi.getSelectedItemPosition();
+        opts.resolutionDpi = dIdx == 0 ? 150 : (dIdx == 2 ? 600 : 300);
+        boolean asPdf = spFormat.getSelectedItemPosition() == 1;
+        opts.format = asPdf ? "application/pdf" : "image/jpeg";
+        lastScanMime = opts.format;
+
+        executor.execute(() -> {
+            try {
+                byte[] bytes = EsclClient.scanOnce(printer, opts);
+                File dir = new File(getCacheDir(), "scans");
+                if (!dir.exists()) dir.mkdirs();
+                String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+                File out = new File(dir, "scan_" + ts + (asPdf ? ".pdf" : ".jpg"));
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(bytes);
+                }
+                lastScanFile = out;
+
+                Bitmap preview = null;
+                if (!asPdf) {
+                    preview = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                }
+                final Bitmap finalPreview = preview;
+                final int kb = Math.max(1, bytes.length / 1024);
+
+                mainHandler.post(() -> {
+                    btnStartScan.setEnabled(true);
+                    cardScanResult.setVisibility(View.VISIBLE);
+                    txtScanStatus.setText("✓ Scan complete!");
+                    txtScanInfo.setText(out.getName() + "  ·  " + kb + " KB");
+                    if (finalPreview != null) {
+                        imgScanned.setVisibility(View.VISIBLE);
+                        imgScanned.setImageBitmap(finalPreview);
+                    } else {
+                        imgScanned.setVisibility(View.GONE);
+                    }
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    btnStartScan.setEnabled(true);
+                    txtScanStatus.setText("✗ Scan failed: " + e.getMessage());
+                    Toast.makeText(this, "Scan failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void shareLastScan() {
+        if (lastScanFile == null) return;
+        Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", lastScanFile);
+        Intent share = new Intent(Intent.ACTION_SEND);
+        share.setType(lastScanMime);
+        share.putExtra(Intent.EXTRA_STREAM, uri);
+        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(Intent.createChooser(share, "Save or Share Scan"));
+    }
+
+    private void printLastScan() {
+        if (lastScanFile == null) return;
+        Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", lastScanFile);
+        Intent i = new Intent(this, PrintActivity.class);
+        i.setData(uri);
+        i.putExtra("isPdf", lastScanMime.equals("application/pdf"));
+        i.putExtra("printer", printer);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(i);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        executor.shutdownNow();
+    }
+}
