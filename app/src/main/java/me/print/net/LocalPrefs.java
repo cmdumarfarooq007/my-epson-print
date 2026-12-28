@@ -37,6 +37,46 @@ public class LocalPrefs {
     private static final String KEY_SET_AUTO_CORRECT = "set_auto_correct";
     private static final String KEY_SET_SHARPNESS = "set_sharpness";
 
+    // Saved scan settings keys
+    private static final String KEY_SCAN_SOURCE = "scan_source";
+    private static final String KEY_SCAN_SIZE = "scan_size";
+    private static final String KEY_SCAN_COLOR = "scan_color";
+    private static final String KEY_SCAN_DPI = "scan_dpi";
+    private static final String KEY_SCAN_GAMMA = "scan_gamma";
+    private static final String KEY_SCAN_FORMAT = "scan_format";
+
+    public static class ScanSettings {
+        public int sourceIdx = 0; // 0=Document Table, 1=ADF
+        public int sizeIdx = 0;   // 0=A4, 1=Letter
+        public int colorIdx = 0;  // 0=Color, 1=Grayscale, 2=B&W
+        public int dpiIdx = 0;    // 0=150dpi, 1=300dpi, 2=600dpi
+        public int gammaIdx = 1;  // 0=1.0, 1=1.8, 2=2.2
+        public int formatIdx = 0; // 0=JPEG, 1=PDF
+    }
+
+    public static void saveScanSettings(Context ctx, ScanSettings s) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(KEY_SCAN_SOURCE, s.sourceIdx)
+                .putInt(KEY_SCAN_SIZE, s.sizeIdx)
+                .putInt(KEY_SCAN_COLOR, s.colorIdx)
+                .putInt(KEY_SCAN_DPI, s.dpiIdx)
+                .putInt(KEY_SCAN_GAMMA, s.gammaIdx)
+                .putInt(KEY_SCAN_FORMAT, s.formatIdx)
+                .apply();
+    }
+
+    public static ScanSettings loadScanSettings(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        ScanSettings s = new ScanSettings();
+        s.sourceIdx = sp.getInt(KEY_SCAN_SOURCE, 0);
+        s.sizeIdx = sp.getInt(KEY_SCAN_SIZE, 0);
+        s.colorIdx = sp.getInt(KEY_SCAN_COLOR, 0);
+        s.dpiIdx = sp.getInt(KEY_SCAN_DPI, 0);
+        s.gammaIdx = sp.getInt(KEY_SCAN_GAMMA, 1);
+        s.formatIdx = sp.getInt(KEY_SCAN_FORMAT, 0);
+        return s;
+    }
+
     public static class PrintSettings {
         public int paper = 0;
         public boolean borderless = false;

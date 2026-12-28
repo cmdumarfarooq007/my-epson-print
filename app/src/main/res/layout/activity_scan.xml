@@ -4,207 +4,176 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@color/bg_surface">
+    android:background="#DCDCDC">
 
-    <com.google.android.material.appbar.MaterialToolbar
-        android:id="@+id/toolbar"
+    <!-- White Top Bar matching screenshot -->
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="@color/epson_blue"
-        app:title="@string/title_scan"
-        app:titleTextColor="#FFFFFF"
-        app:navigationIconTint="#FFFFFF" />
+        android:layout_height="56dp"
+        android:background="#FFFFFF"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="4dp"
+        android:paddingEnd="8dp">
 
-    <ScrollView
+        <ImageButton
+            android:id="@+id/btnScanBack"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="?attr/homeAsUpIndicator"
+            android:tint="#555555"
+            android:contentDescription="Back" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:text="Scan"
+            android:textColor="#002B80"
+            android:textSize="20sp" />
+
+        <ImageButton
+            android:id="@+id/btnScanSettings"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_settings_blue"
+            android:contentDescription="Scan Settings" />
+    </LinearLayout>
+
+    <!-- Thin dark-blue bottom rule -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:background="#002B80" />
+
+    <!-- Scan Bed Area -->
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:padding="16dp">
+        android:padding="14dp">
 
-        <LinearLayout
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:layout_height="match_parent"
+            android:background="#FFFFFF"
+            android:elevation="2dp">
 
-            <com.google.android.material.card.MaterialCardView
+            <ImageView
+                android:id="@+id/imgScanned"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="1dp"
-                app:cardBackgroundColor="@color/card_white"
-                app:strokeWidth="1dp"
-                app:strokeColor="@color/divider">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="16dp">
-
-                    <TextView
-                        android:id="@+id/txtScannerCap"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="Checking eSCL scanner..."
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:text="Source"
-                        android:textStyle="bold"
-                        android:textColor="@color/text_primary" />
-
-                    <Spinner
-                        android:id="@+id/spSource"
-                        android:layout_width="match_parent"
-                        android:layout_height="48dp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Color Mode"
-                        android:textStyle="bold"
-                        android:textColor="@color/text_primary" />
-
-                    <Spinner
-                        android:id="@+id/spScanColor"
-                        android:layout_width="match_parent"
-                        android:layout_height="48dp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Resolution (DPI)"
-                        android:textStyle="bold"
-                        android:textColor="@color/text_primary" />
-
-                    <Spinner
-                        android:id="@+id/spDpi"
-                        android:layout_width="match_parent"
-                        android:layout_height="48dp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Output Format"
-                        android:textStyle="bold"
-                        android:textColor="@color/text_primary" />
-
-                    <Spinner
-                        android:id="@+id/spFormat"
-                        android:layout_width="match_parent"
-                        android:layout_height="48dp" />
-
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/cardScanResult"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_height="match_parent"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
                 android:visibility="gone"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="2dp"
-                app:cardBackgroundColor="@color/card_white"
-                app:strokeWidth="1dp"
-                app:strokeColor="@color/divider">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="14dp">
-
-                    <ImageView
-                        android:id="@+id/imgScanned"
-                        android:layout_width="match_parent"
-                        android:layout_height="280dp"
-                        android:scaleType="fitCenter"
-                        android:contentDescription="Scanned preview" />
-
-                    <TextView
-                        android:id="@+id/txtScanInfo"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp"
-                        android:gravity="center" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="horizontal">
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnShareScan"
-                            style="@style/Widget.Material3.Button.TonalButton"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:layout_marginEnd="6dp"
-                            android:text="Share / Save" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnPrintScan"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:layout_marginStart="6dp"
-                            android:text="Print Copy" />
-                    </LinearLayout>
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnSaveScan"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="Save to Downloads" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <ProgressBar
-                android:id="@+id/scanProgressBar"
-                style="@android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="12dp"
-                android:layout_marginTop="12dp"
-                android:max="100"
-                android:progress="0"
-                android:visibility="gone" />
+                android:contentDescription="Scanned preview" />
 
             <TextView
-                android:id="@+id/txtScanStatus"
+                android:id="@+id/txtScanPrompt"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
-        </LinearLayout>
-    </ScrollView>
+                android:layout_gravity="center"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:text="Place an image/document, and then press the scan button."
+                android:textColor="#BDBDBD"
+                android:textSize="19sp" />
 
+            <!-- Live 0-100% progress bar overlay -->
+            <LinearLayout
+                android:id="@+id/layoutScanProgress"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:background="#E6FFFFFF"
+                android:orientation="vertical"
+                android:padding="14dp"
+                android:visibility="gone">
+
+                <ProgressBar
+                    android:id="@+id/scanProgressBar"
+                    style="@android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="12dp"
+                    android:max="100"
+                    android:progress="0" />
+
+                <TextView
+                    android:id="@+id/txtScanStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center"
+                    android:textColor="#002B80"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
+    </FrameLayout>
+
+    <!-- Thin dark-blue top rule -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:background="#002B80" />
+
+    <!-- Bottom White Action Bar: Save | Mail/Share | Print | SCAN -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/card_white"
-        android:elevation="8dp"
-        android:padding="12dp">
+        android:layout_height="56dp"
+        android:background="#FFFFFF"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="8dp"
+        android:paddingEnd="10dp">
 
-        <com.google.android.material.button.MaterialButton
+        <ImageButton
+            android:id="@+id/btnSaveScan"
+            android:layout_width="54dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_save_scan"
+            android:alpha="0.3"
+            android:enabled="false"
+            android:contentDescription="Save scan" />
+
+        <ImageButton
+            android:id="@+id/btnShareScan"
+            android:layout_width="54dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_mail_scan"
+            android:alpha="0.3"
+            android:enabled="false"
+            android:contentDescription="Share scan" />
+
+        <ImageButton
+            android:id="@+id/btnPrintScan"
+            android:layout_width="54dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_print_small"
+            android:alpha="0.3"
+            android:enabled="false"
+            android:contentDescription="Print copy" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <Button
             android:id="@+id/btnStartScan"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:text="Start Scan"
-            app:cornerRadius="12dp" />
+            android:layout_width="112dp"
+            android:layout_height="42dp"
+            android:backgroundTint="#002B80"
+            android:text="SCAN"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            app:cornerRadius="2dp" />
     </LinearLayout>
 </LinearLayout>
