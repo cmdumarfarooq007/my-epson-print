@@ -113,13 +113,12 @@ public class EsclClient {
         if (progress != null) progress.onProgress(15, "Starting scan job...");
         String base = printer.getEsclBaseUrl();
         int width = opts.isA4 ? 2480 : 2550;
-        int height = opts.isA4 ? 3508 : 3300;
+        int height = opts.isA4 ? 3507 : 3300;
 
-        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        String fullXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
                 + "<scan:ScanSettings xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\" "
                 + "xmlns:scan=\"http://schemas.hp.com/imaging/escl/2011/05/03\">"
-                + "<pwg:Version>2.63</pwg:Version>"
-                + "<scan:Intent>" + (opts.format.equals("application/pdf") ? "Document" : "Photo") + "</scan:Intent>"
+                + "<pwg:Version>2.0</pwg:Version>"
                 + "<pwg:ScanRegions><pwg:ScanRegion>"
                 + "<pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>"
                 + "<pwg:XOffset>0</pwg:XOffset><pwg:YOffset>0</pwg:YOffset>"
@@ -132,31 +131,27 @@ public class EsclClient {
                 + "<pwg:DocumentFormat>" + opts.format + "</pwg:DocumentFormat>"
                 + "</scan:ScanSettings>";
 
-        HttpURLConnection conn = null;
-        OutputStream os = null;
-        int code;
-        String location;
-        try {
-            conn = LanHttp.openConnection(base + "/ScanJobs");
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(20000);
-            conn.setRequestProperty("Content-Type", "text/xml; charset=utf-8");
-            conn.setRequestProperty("Connection", "close");
-            byte[] body = xml.getBytes(StandardCharsets.UTF_8);
-            conn.setFixedLengthStreamingMode(body.length);
-            os = conn.getOutputStream();
-            os.write(body);
-            os.flush();
-            os.close();
-            os = null;
-            code = conn.getResponseCode();
-            location = conn.getHeaderField("Location");
-        } finally {
-            if (os != null) { try { os.close(); } catch (Exception ignored) {} }
-            if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
+        PostResult pr = postScanJob(base + "/ScanJobs", fullXml);
+        int code = pr.code;
+        String location = pr.location;
+
+        // If HTTP 409, try clearing any orphaned job from /ScannerStatus and retrying with minimal XML
+        if (code == 409) {
+            if (progress != null) progress.onProgress(18, "Clearing previous scan session...");
+            clearStaleJobs(printer, base);
+            String minimalXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                    + "<scan:ScanSettings xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\" "
+                    + "xmlns:scan=\"http://schemas.hp.com/imaging/escl/2011/05/03\">"
+                    + "<pwg:Version>2.0</pwg:Version>"
+                    + "<scan:InputSource>" + opts.inputSource + "</scan:InputSource>"
+                    + "<scan:ColorMode>" + opts.colorMode + "</scan:ColorMode>"
+                    + "<scan:XResolution>" + opts.resolutionDpi + "</scan:XResolution>"
+                    + "<scan:YResolution>" + opts.resolutionDpi + "</scan:YResolution>"
+                    + "<pwg:DocumentFormat>" + opts.format + "</pwg:DocumentFormat>"
+                    + "</scan:ScanSettings>";
+            pr = postScanJob(base + "/ScanJobs", minimalXml);
+            code = pr.code;
+            location = pr.location;
         }
 
         if (allowUpgrade && code == 426 && !printer.esclUseTls) {
@@ -172,7 +167,10 @@ public class EsclClient {
             }
         }
         if (code == 409) {
-            throw new IOException("Scanner is busy or ADF document feeder is empty (HTTP 409).");
+            String detail = pr.body == null ? "" : pr.body.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+            if (detail.length() > 140) detail = detail.substring(0, 140);
+            throw new IOException("Scanner returned HTTP 409 (Conflict — busy, unsupported scan option, or ADF empty)"
+                    + (detail.isEmpty() ? "" : ": " + detail));
         }
         if (code != 201 && code != 200) {
             throw new IOException("Scanner returned HTTP " + code + " at " + base + "/ScanJobs");
@@ -213,6 +211,84 @@ public class EsclClient {
             // CRITICAL: Always DELETE the scan job so Epson releases the scanner lock immediately!
             deleteScanJob(jobUrl);
         }
+    }
+
+    private static class PostResult {
+        int code;
+        String location;
+        String body;
+    }
+
+    private static PostResult postScanJob(String urlStr, String xml) throws IOException {
+        PostResult pr = new PostResult();
+        HttpURLConnection conn = null;
+        OutputStream os = null;
+        InputStream is = null;
+        try {
+            conn = LanHttp.openConnection(urlStr);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(20000);
+            conn.setRequestProperty("Content-Type", "text/xml; charset=utf-8");
+            conn.setRequestProperty("Connection", "close");
+            byte[] body = xml.getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(body.length);
+            os = conn.getOutputStream();
+            os.write(body);
+            os.flush();
+            os.close();
+            os = null;
+            pr.code = conn.getResponseCode();
+            pr.location = conn.getHeaderField("Location");
+            is = (pr.code >= 200 && pr.code < 400) ? conn.getInputStream() : conn.getErrorStream();
+            if (is != null) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] tmp = new byte[2048];
+                int n;
+                while ((n = is.read(tmp)) != -1) out.write(tmp, 0, n);
+                pr.body = out.toString("UTF-8");
+            }
+            return pr;
+        } finally {
+            if (is != null) { try { is.close(); } catch (Exception ignored) {} }
+            if (os != null) { try { os.close(); } catch (Exception ignored) {} }
+            if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
+        }
+    }
+
+    private static void clearStaleJobs(PrinterInfo printer, String base) {
+        try {
+            HttpResult st = httpGetWithUpgrade(base + "/ScannerStatus", 3000, 4000);
+            if (st.body == null || st.body.isEmpty()) return;
+            XmlPullParserFactory f = XmlPullParserFactory.newInstance();
+            f.setNamespaceAware(true);
+            XmlPullParser p = f.newPullParser();
+            p.setInput(new StringReader(st.body));
+            String tag = "";
+            int ev = p.getEventType();
+            while (ev != XmlPullParser.END_DOCUMENT) {
+                if (ev == XmlPullParser.START_TAG) {
+                    tag = p.getName();
+                } else if (ev == XmlPullParser.TEXT && "JobUri".equalsIgnoreCase(tag)) {
+                    String jobUri = p.getText();
+                    if (jobUri != null && !jobUri.trim().isEmpty()) {
+                        String scheme = printer.esclUseTls ? "https://" : "http://";
+                        String full = jobUri.trim().startsWith("http")
+                                ? jobUri.trim()
+                                : (scheme + printer.host + ":" + printer.esclPort
+                                + (jobUri.trim().startsWith("/") ? jobUri.trim() : "/" + jobUri.trim()));
+                        if (LanHttp.isSameHostRedirect(base, full)) {
+                            deleteScanJob(full);
+                        }
+                    }
+                } else if (ev == XmlPullParser.END_TAG) {
+                    tag = "";
+                }
+                ev = p.next();
+            }
+        } catch (Exception ignored) {}
     }
 
     private static void deleteScanJob(String jobUrl) {

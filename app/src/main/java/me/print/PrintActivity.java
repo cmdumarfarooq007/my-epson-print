@@ -743,7 +743,21 @@ public class PrintActivity extends AppCompatActivity {
                     opts.documentFormat = "application/pdf";
                     res = IppClient.printJob(targetPrinter, jobPdf, opts, up, cancelled);
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
-                        // Warn before dropping 2-sided printing on image/jpeg fallback
+                        // Try TRUE multi-page hardware DUPLEX via image/pwg-raster (PWG 5102.4)!
+                        setProgress.accept(18, "Encoding pages for duplex print...");
+                        boolean duplex = settings.duplexIdx != 0;
+                        boolean tumble = settings.duplexIdx == 2;
+                        byte[] pwgBytes = me.print.print.PwgRasterEncoder.encodePdfPages(
+                                this, pdfBytes, selectedPages, 150, settings.grayscale, duplex, tumble,
+                                (cur, tot) -> setProgress.accept(18 + (cur * 15) / tot,
+                                        "Preparing page " + cur + " of " + tot + "..."));
+                        opts.documentFormat = "image/pwg-raster";
+                        opts.sides = settings.duplexIdx == 1 ? "two-sided-long-edge"
+                                : (settings.duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");
+                        res = IppClient.printJob(targetPrinter, pwgBytes, opts, up, cancelled);
+                    }
+                    if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
+                        // Last-resort fallback: JPEG pages (warn before dropping duplex)
                         if (settings.duplexIdx != 0) {
                             final AtomicBoolean allowOneSided = new AtomicBoolean(false);
                             final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
