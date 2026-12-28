@@ -4,23 +4,40 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import me.print.model.PrinterInfo;
+import me.print.net.IppClient;
 import me.print.net.LocalPrefs;
+import me.print.net.PrinterWifiHelper;
 
 /**
- * Full-screen Print Settings list matching the clean white row order and DONE action.
+ * Full-screen Print Settings list matching the exact screenshot order:
+ * Printer -> Copies -> Printing Range (PDF) -> Paper Size -> Media Type ->
+ * Layout -> Print Quality -> Paper Source -> Color -> 2-Sided Printing -> ...
  */
 public class PrintSettingsActivity extends AppCompatActivity {
     public static final String EXTRA_COPIES = "extra_copies";
     public static final String EXTRA_IS_PDF = "extra_is_pdf";
     public static final String EXTRA_NUP = "extra_nup";
+    public static final String EXTRA_PAGE_COUNT = "extra_page_count";
+    public static final String EXTRA_PAGE_FROM = "extra_page_from";
+    public static final String EXTRA_PAGE_TO = "extra_page_to";
 
     private static final String[] PAPER_LABELS = new String[]{
             "A4 210 x 297 mm", "Letter 8.5 x 11 in", "4 x 6 in Photo"
@@ -34,7 +51,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
     };
     private static final String[] DUPLEX_LABELS = new String[]{"Off", "Long edge", "Short edge"};
     private static final String[] NUP_LABELS = new String[]{
-            "1 photo (Free Resize)", "2 photos / page", "4 photos / page"
+            "1 photo / page (Separate)", "2 photos / page", "4 photos / page"
     };
 
     private LinearLayout list;
@@ -43,6 +60,11 @@ public class PrintSettingsActivity extends AppCompatActivity {
     private int copies = 1;
     private int nUp = 1;
     private boolean isPdf = false;
+    private int pageCount = 1;
+    private int pageFrom = 1;
+    private int pageTo = 1;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -55,6 +77,9 @@ public class PrintSettingsActivity extends AppCompatActivity {
         copies = getIntent().getIntExtra(EXTRA_COPIES, 1);
         nUp = getIntent().getIntExtra(EXTRA_NUP, 1);
         isPdf = getIntent().getBooleanExtra(EXTRA_IS_PDF, false);
+        pageCount = Math.max(1, getIntent().getIntExtra(EXTRA_PAGE_COUNT, 1));
+        pageFrom = Math.max(1, Math.min(pageCount, getIntent().getIntExtra(EXTRA_PAGE_FROM, 1)));
+        pageTo = Math.max(pageFrom, Math.min(pageCount, getIntent().getIntExtra(EXTRA_PAGE_TO, pageCount)));
 
         findViewById(R.id.btnSettingsBack).setOnClickListener(v -> finishWithResult());
         findViewById(R.id.btnSettingsDone).setOnClickListener(v -> finishWithResult());
@@ -67,6 +92,8 @@ public class PrintSettingsActivity extends AppCompatActivity {
         Intent data = new Intent();
         data.putExtra(EXTRA_COPIES, copies);
         data.putExtra(EXTRA_NUP, nUp);
+        data.putExtra(EXTRA_PAGE_FROM, pageFrom);
+        data.putExtra(EXTRA_PAGE_TO, pageTo);
         setResult(RESULT_OK, data);
         finish();
     }
@@ -80,25 +107,8 @@ public class PrintSettingsActivity extends AppCompatActivity {
         list.removeAllViews();
         float d = getResources().getDisplayMetrics().density;
 
-        // 1. Printer
-        addRow("Printer", printer != null ? printer.getDisplayModel() : "Not Selected", v -> {
-            List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
-            if (saved.isEmpty()) return;
-            String[] names = new String[saved.size()];
-            int checked = 0;
-            for (int i = 0; i < saved.size(); i++) {
-                names[i] = saved.get(i).getDisplayModel() + " (" + saved.get(i).host + ")";
-                if (printer != null && saved.get(i).host.equalsIgnoreCase(printer.host)) checked = i;
-            }
-            new MaterialAlertDialogBuilder(this)
-                    .setTitle("Printer")
-                    .setSingleChoiceItems(names, checked, (dlg, which) -> {
-                        printer = saved.get(which);
-                        LocalPrefs.savePrinter(this, printer);
-                        dlg.dismiss();
-                        renderRows();
-                    }).show();
-        });
+        // 1. Printer (live Free/Busy picker + Wi-Fi auto-connect)
+        addRow("Printer", printer != null ? printer.getDisplayModel() : "Not Selected", v -> openPrinterPicker());
 
         // 2. Copies (-  1  +)
         LinearLayout copiesRow = new LinearLayout(this);
@@ -139,67 +149,188 @@ public class PrintSettingsActivity extends AppCompatActivity {
         list.addView(copiesRow);
         addDivider();
 
-        // 3. Paper Size
+        // 3. Printing Range (PDFs only, right below Copies!)
+        if (isPdf) {
+            String rangeLabel = (pageFrom == 1 && pageTo == pageCount)
+                    ? "Print All"
+                    : ("Pages " + pageFrom + "–" + pageTo);
+            addRow("Printing Range", rangeLabel, v -> openPrintingRangeDialog());
+        }
+
+        // 4. Paper Size
         addRow("Paper Size", PAPER_LABELS[settings.paper], v ->
                 pick("Paper Size", PAPER_LABELS, settings.paper, w -> settings.paper = w));
 
-        // 4. Media Type
+        // 5. Media Type
         addRow("Media Type", MEDIA_TYPE_LABELS[settings.mediaTypeIdx], v ->
                 pick("Media Type", MEDIA_TYPE_LABELS, settings.mediaTypeIdx, w -> settings.mediaTypeIdx = w));
 
-        // 5. Layout (Borders / Borderless)
-        if (!isPdf) {
-            addRow("Layout", settings.borderless ? "Borderless" : "Borders", v ->
-                    pick("Layout", new String[]{"Borders", "Borderless"}, settings.borderless ? 1 : 0,
-                            w -> settings.borderless = (w == 1)));
-        }
+        // 6. Layout (Borders / Borderless)
+        addRow("Layout", settings.borderless ? "Borderless" : "Borders", v ->
+                pick("Layout", new String[]{"Borders", "Borderless"}, settings.borderless ? 1 : 0,
+                        w -> settings.borderless = (w == 1)));
 
-        // 6. Print Quality
+        // 7. Print Quality
         addRow("Print Quality", QUALITY_LABELS[settings.qualityIdx], v ->
                 pick("Print Quality", QUALITY_LABELS, settings.qualityIdx, w -> settings.qualityIdx = w));
 
-        // 7. Paper Source
+        // 8. Paper Source
         addRow("Paper Source", PAPER_SOURCE_LABELS[settings.paperSourceIdx], v ->
                 pick("Paper Source", PAPER_SOURCE_LABELS, settings.paperSourceIdx, w -> settings.paperSourceIdx = w));
 
-        // 8. Color
+        // 9. Color
         addRow("Color", settings.grayscale ? "B&W" : "Color", v ->
                 pick("Color", new String[]{"Color", "B&W"}, settings.grayscale ? 1 : 0,
                         w -> settings.grayscale = (w == 1)));
 
-        // 9. 2-Sided Printing
+        // 10. 2-Sided Printing
         addRow("2-Sided Printing", DUPLEX_LABELS[settings.duplexIdx], v ->
                 pick("2-Sided Printing", DUPLEX_LABELS, settings.duplexIdx, w -> settings.duplexIdx = w));
 
         if (!isPdf) {
-            // 10. Print Date
             addRow("Print Date", settings.printDate ? "On" : "Off", v -> {
                 settings.printDate = !settings.printDate;
                 renderRows();
             });
-
-            // 11. Auto Correct
             addRow("Auto Correct", settings.autoCorrect ? "On" : "Off", v -> {
                 settings.autoCorrect = !settings.autoCorrect;
                 renderRows();
             });
-
-            // 12. Sharpness
             addRow("Sharpness", settings.sharpness ? "On" : "Off", v -> {
                 settings.sharpness = !settings.sharpness;
                 renderRows();
             });
-
-            // 13. Photos per page
             int nupIdx = nUp == 4 ? 2 : (nUp == 2 ? 1 : 0);
             addRow("Photos / Page", NUP_LABELS[nupIdx], v ->
                     pick("Photos / Page", NUP_LABELS, nupIdx, w -> nUp = (w == 2 ? 4 : (w == 1 ? 2 : 1))));
         }
 
-        // 14. Print Method
         addRow("Print Method", settings.useSystemPrint ? "Android Print Service" : "Direct Wi-Fi IPP", v ->
                 pick("Print Method", new String[]{"Direct Wi-Fi IPP", "Android Print Service"},
                         settings.useSystemPrint ? 1 : 0, w -> settings.useSystemPrint = (w == 1)));
+    }
+
+    private void openPrinterPicker() {
+        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
+        if (saved.isEmpty()) {
+            Toast.makeText(this, "No saved printers. Add one from the Home screen.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        List<String> rows = new ArrayList<>();
+        for (PrinterInfo p : saved) {
+            String active = (printer != null && p.host.equalsIgnoreCase(printer.host)) ? " [Active]" : "";
+            rows.add(p.getDisplayModel() + active + "\n" + p.host + " · Checking status...");
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows);
+
+        AlertDialog dlg = new MaterialAlertDialogBuilder(this)
+                .setTitle("Select Printer")
+                .setAdapter(adapter, (d, which) -> {
+                    PrinterInfo chosen = saved.get(which);
+                    printer = chosen;
+                    LocalPrefs.savePrinter(this, chosen);
+                    if (chosen.wifiSsid != null && !chosen.wifiSsid.trim().isEmpty()) {
+                        PrinterWifiHelper.connect(this, chosen.wifiSsid, chosen.wifiPassword, new PrinterWifiHelper.Callback() {
+                            @Override public void onConnected() {
+                                if (!isFinishing()) {
+                                    Toast.makeText(PrintSettingsActivity.this, "Connected to " + chosen.getDisplayModel(), Toast.LENGTH_SHORT).show();
+                                }
+                            }
+                            @Override public void onUnavailable(String reason) {
+                                if (!isFinishing()) {
+                                    Toast.makeText(PrintSettingsActivity.this, reason, Toast.LENGTH_LONG).show();
+                                }
+                            }
+                        });
+                    } else {
+                        PrinterWifiHelper.release(this);
+                    }
+                    renderRows();
+                })
+                .setNegativeButton("Close", null)
+                .create();
+        dlg.show();
+
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, saved.size()));
+        for (int i = 0; i < saved.size(); i++) {
+            final int idx = i;
+            final PrinterInfo p = saved.get(i);
+            pool.execute(() -> {
+                PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(p);
+                if (st.ok) LocalPrefs.savePrinter(this, p);
+                String statusText = !st.ok ? "● Offline"
+                        : (st.stateCode == 3 ? "● Free (Ready)"
+                        : (st.stateCode == 4 ? "● Busy (Printing)" : "● Online"));
+                String active = (printer != null && p.host.equalsIgnoreCase(printer.host)) ? " [Active]" : "";
+                mainHandler.post(() -> {
+                    if (isFinishing() || !dlg.isShowing()) return;
+                    rows.set(idx, p.getDisplayModel() + active + "\n" + p.host + " · " + statusText);
+                    adapter.notifyDataSetChanged();
+                });
+            });
+        }
+        pool.shutdown();
+    }
+
+    private void openPrintingRangeDialog() {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding((int) (20 * d), (int) (14 * d), (int) (20 * d), (int) (6 * d));
+
+        TextView lblFrom = new TextView(this);
+        lblFrom.setText("From  ");
+        lblFrom.setTextSize(15f);
+        lblFrom.setTextColor(Color.BLACK);
+
+        EditText edtFrom = new EditText(this);
+        edtFrom.setInputType(InputType.TYPE_CLASS_NUMBER);
+        edtFrom.setGravity(Gravity.CENTER);
+        edtFrom.setText(String.valueOf(pageFrom));
+        edtFrom.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView lblTo = new TextView(this);
+        lblTo.setText("   to   ");
+        lblTo.setTextSize(15f);
+        lblTo.setTextColor(Color.BLACK);
+
+        EditText edtTo = new EditText(this);
+        edtTo.setInputType(InputType.TYPE_CLASS_NUMBER);
+        edtTo.setGravity(Gravity.CENTER);
+        edtTo.setText(String.valueOf(pageTo));
+        edtTo.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        box.addView(lblFrom);
+        box.addView(edtFrom);
+        box.addView(lblTo);
+        box.addView(edtTo);
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Printing Range (1–" + pageCount + ")")
+                .setView(box)
+                .setPositiveButton("Apply", (dlg, w) -> {
+                    try {
+                        int f = Integer.parseInt(edtFrom.getText().toString().trim());
+                        int t = Integer.parseInt(edtTo.getText().toString().trim());
+                        f = Math.max(1, Math.min(pageCount, f));
+                        t = Math.max(1, Math.min(pageCount, t));
+                        if (f > t) { int tmp = f; f = t; t = tmp; }
+                        pageFrom = f;
+                        pageTo = t;
+                    } catch (Exception ignored) {
+                        pageFrom = 1;
+                        pageTo = pageCount;
+                    }
+                    renderRows();
+                })
+                .setNeutralButton("Print All", (dlg, w) -> {
+                    pageFrom = 1;
+                    pageTo = pageCount;
+                    renderRows();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private interface Choice {
@@ -225,8 +356,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
         tv.setTextColor(Color.BLACK);
         tv.setGravity(Gravity.CENTER);
         tv.setBackgroundColor(Color.parseColor("#DCDCDC"));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (42 * d), (int) (34 * d));
-        tv.setLayoutParams(lp);
+        tv.setLayoutParams(new LinearLayout.LayoutParams((int) (42 * d), (int) (34 * d)));
         return tv;
     }
 

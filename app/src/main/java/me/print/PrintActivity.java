@@ -50,17 +50,18 @@ public class PrintActivity extends AppCompatActivity {
 
     private int pdfPageCount = 1;
     private int currentPdfPage = 0;
+    private int pageFrom = 1;
+    private int pageTo = 1;
     private int copies = 1;
     private boolean pendingAutoPrint = false;
     private LocalPrefs.PrintSettings settings;
 
     private PrintCanvasView printCanvas;
     private ImageView imgPdfPreview;
-    private View layoutPdfPager, layoutFilmstripBar;
+    private View layoutFilmstripBar, btnPrevPage, btnNextPage;
     private LinearLayout layoutThumbnails;
-    private TextView txtScreenTitle, txtPaperBadge, txtPrintStatus, txtPageCounter, txtThumbCount;
+    private TextView txtScreenTitle, txtPaperBadge, txtPrintStatus, txtThumbCount;
     private TextView btnClear, btnRotatePhoto;
-    private EditText edtPageFrom, edtPageTo;
     private Button btnPrint;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -84,9 +85,17 @@ public class PrintActivity extends AppCompatActivity {
                 if (result.getData() != null) {
                     copies = result.getData().getIntExtra(PrintSettingsActivity.EXTRA_COPIES, copies);
                     photosPerPage = result.getData().getIntExtra(PrintSettingsActivity.EXTRA_NUP, photosPerPage);
+                    pageFrom = result.getData().getIntExtra(PrintSettingsActivity.EXTRA_PAGE_FROM, pageFrom);
+                    pageTo = result.getData().getIntExtra(PrintSettingsActivity.EXTRA_PAGE_TO, pageTo);
                 }
                 updatePaperBadge();
-                if (!isPdf) refreshPhotoCanvas();
+                if (!isPdf) {
+                    refreshPhotoCanvas();
+                } else {
+                    String rng = (pageFrom == 1 && pageTo == pdfPageCount)
+                            ? "Print All" : ("Pages " + pageFrom + "–" + pageTo);
+                    txtPrintStatus.setText(rng);
+                }
             });
 
     @Override
@@ -99,15 +108,13 @@ public class PrintActivity extends AppCompatActivity {
         txtScreenTitle = findViewById(R.id.txtScreenTitle);
         printCanvas = findViewById(R.id.printCanvas);
         imgPdfPreview = findViewById(R.id.imgPdfPreview);
-        layoutPdfPager = findViewById(R.id.layoutPdfPager);
         layoutFilmstripBar = findViewById(R.id.layoutFilmstripBar);
+        btnPrevPage = findViewById(R.id.btnPrevPage);
+        btnNextPage = findViewById(R.id.btnNextPage);
         layoutThumbnails = findViewById(R.id.layoutThumbnails);
         txtPaperBadge = findViewById(R.id.txtPaperBadge);
         txtPrintStatus = findViewById(R.id.txtPrintStatus);
-        txtPageCounter = findViewById(R.id.txtPageCounter);
         txtThumbCount = findViewById(R.id.txtThumbCount);
-        edtPageFrom = findViewById(R.id.edtPageFrom);
-        edtPageTo = findViewById(R.id.edtPageTo);
         btnClear = findViewById(R.id.btnClear);
         btnRotatePhoto = findViewById(R.id.btnRotatePhoto);
         btnPrint = findViewById(R.id.btnPrint);
@@ -176,9 +183,10 @@ public class PrintActivity extends AppCompatActivity {
             printCanvas.setVisibility(View.GONE);
             imgPdfPreview.setVisibility(View.VISIBLE);
             layoutFilmstripBar.setVisibility(View.GONE);
+            btnClear.setVisibility(View.GONE);
             btnRotatePhoto.setVisibility(View.GONE);
-            txtThumbCount.setVisibility(View.GONE);
-            txtPrintStatus.setText("Tap gear icon for Print Settings");
+            txtPrintStatus.setVisibility(View.GONE);
+            txtThumbCount.setVisibility(View.VISIBLE);
         }
         updatePaperBadge();
         loadPreview();
@@ -189,6 +197,9 @@ public class PrintActivity extends AppCompatActivity {
         i.putExtra(PrintSettingsActivity.EXTRA_COPIES, copies);
         i.putExtra(PrintSettingsActivity.EXTRA_NUP, photosPerPage);
         i.putExtra(PrintSettingsActivity.EXTRA_IS_PDF, isPdf);
+        i.putExtra(PrintSettingsActivity.EXTRA_PAGE_COUNT, pdfPageCount);
+        i.putExtra(PrintSettingsActivity.EXTRA_PAGE_FROM, pageFrom);
+        i.putExtra(PrintSettingsActivity.EXTRA_PAGE_TO, pageTo);
         settingsLauncher.launch(i);
     }
 
@@ -370,13 +381,13 @@ public class PrintActivity extends AppCompatActivity {
                     pfd.close();
                     mainHandler.post(() -> {
                         imgPdfPreview.setImageBitmap(bmp);
-                        txtPageCounter.setText((currentPdfPage + 1) + " / " + pdfPageCount);
-                        if (pdfPageCount > 1 && edtPageTo.getText().toString().equals("1")) {
-                            edtPageFrom.setText("1");
-                            edtPageTo.setText(String.valueOf(pdfPageCount));
+                        if (pageTo == 1 && pdfPageCount > 1 && pageFrom == 1) {
+                            pageTo = pdfPageCount;
                         }
-                        layoutPdfPager.setVisibility(pdfPageCount > 1 ? View.VISIBLE : View.GONE);
-                        txtPrintStatus.setText("PDF · " + pdfPageCount + (pdfPageCount == 1 ? " page" : " pages"));
+                        txtThumbCount.setText((currentPdfPage + 1) + "/" + pdfPageCount);
+                        boolean multi = pdfPageCount > 1;
+                        btnPrevPage.setVisibility(multi && currentPdfPage > 0 ? View.VISIBLE : View.GONE);
+                        btnNextPage.setVisibility(multi && currentPdfPage < pdfPageCount - 1 ? View.VISIBLE : View.GONE);
                     });
                 }
             } catch (Exception e) {
@@ -387,18 +398,10 @@ public class PrintActivity extends AppCompatActivity {
 
     private String resolveActivePageRange(int totalPages) {
         if (!isPdf || totalPages <= 1) return "All";
-        try {
-            String fs = edtPageFrom.getText().toString().trim();
-            String ts = edtPageTo.getText().toString().trim();
-            if (!fs.isEmpty() && !ts.isEmpty()) {
-                int f = Math.max(1, Math.min(totalPages, Integer.parseInt(fs)));
-                int t = Math.max(1, Math.min(totalPages, Integer.parseInt(ts)));
-                if (f > t) { int tmp = f; f = t; t = tmp; }
-                if (f == 1 && t == totalPages) return "All";
-                return f + "-" + t;
-            }
-        } catch (Exception ignored) {}
-        return "All";
+        int f = Math.max(1, Math.min(totalPages, pageFrom));
+        int t = Math.max(f, Math.min(totalPages, pageTo));
+        if (f == 1 && t == totalPages) return "All";
+        return f + "-" + t;
     }
 
     private byte[] preparePdfBytes() throws Exception {
