@@ -11,6 +11,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Minimal PWG Raster (image/pwg-raster, PWG 5102.4) encoder for multi-page
@@ -35,6 +36,12 @@ public class PwgRasterEncoder {
     public static byte[] encodePdfPages(Context ctx, byte[] pdfBytes, List<Integer> pageIndices,
                                         int dpi, boolean grayscale, boolean duplex, boolean tumble,
                                         PageProgress progress) throws IOException {
+        return encodePdfPages(ctx, pdfBytes, pageIndices, dpi, grayscale, duplex, tumble, progress, null);
+    }
+
+    public static byte[] encodePdfPages(Context ctx, byte[] pdfBytes, List<Integer> pageIndices,
+                                        int dpi, boolean grayscale, boolean duplex, boolean tumble,
+                                        PageProgress progress, AtomicBoolean cancelled) throws IOException {
         File tmp = File.createTempFile("pwg_pdf_", ".pdf", ctx.getCacheDir());
         ByteArrayOutputStream out = new ByteArrayOutputStream(64 * 1024);
         out.write(SYNC_RAS2);
@@ -50,6 +57,9 @@ public class PwgRasterEncoder {
             float scale = dpi / 72f;
 
             for (int i = 0; i < totalSelected; i++) {
+                if (cancelled != null && cancelled.get()) {
+                    throw new IOException("Encoding canceled by user");
+                }
                 int pageIdx = pageIndices.get(i);
                 if (pageIdx < 0 || pageIdx >= totalPdfPages) continue;
                 if (progress != null) progress.onPage(i + 1, totalSelected);
@@ -62,7 +72,7 @@ public class PwgRasterEncoder {
                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
                 page.close();
 
-                writePage(out, bmp, dpi, grayscale, duplex, tumble, totalSelected);
+                writePage(out, bmp, dpi, grayscale, duplex, tumble, totalSelected, cancelled);
                 bmp.recycle();
             }
 
@@ -77,7 +87,7 @@ public class PwgRasterEncoder {
 
     private static void writePage(ByteArrayOutputStream out, Bitmap bmp, int dpi,
                                   boolean grayscale, boolean duplex, boolean tumble,
-                                  int totalPages) throws IOException {
+                                  int totalPages, AtomicBoolean cancelled) throws IOException {
         int w = bmp.getWidth();
         int h = bmp.getHeight();
         int bitsPerColor = 8;
@@ -118,6 +128,9 @@ public class PwgRasterEncoder {
         int[] rowPixels = new int[w];
         byte[] lineBytes = new byte[bytesPerLine];
         for (int y = 0; y < h; y++) {
+            if ((y & 63) == 0 && cancelled != null && cancelled.get()) {
+                throw new IOException("Encoding canceled by user");
+            }
             bmp.getPixels(rowPixels, 0, w, 0, y, w, 1);
             if (grayscale) {
                 for (int x = 0; x < w; x++) {

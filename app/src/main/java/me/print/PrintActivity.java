@@ -745,8 +745,9 @@ public class PrintActivity extends AppCompatActivity {
                         final int cur = i + 1;
                         int basePct = 10 + (i * 55) / totalPhotos;
                         setProgress.accept(basePct, "Printing photo " + cur + " of " + totalPhotos + "...");
+                        Bitmap orig = photoList.get(i);
                         Bitmap eff = PrintHelper.applyPhotoEffects(
-                                photoList.get(i), settings.autoCorrect, settings.sharpness, settings.printDate);
+                                orig, settings.autoCorrect, settings.sharpness, settings.printDate);
                         float margin = settings.borderless ? 0f : 24f;
                         float availW = sz[0] - margin * 2f;
                         float availH = sz[1] - margin * 2f;
@@ -757,6 +758,7 @@ public class PrintActivity extends AppCompatActivity {
                                 (sz[0] + dw) / 2f, (sz[1] + dh) / 2f);
                         byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(
                                 eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale);
+                        if (eff != orig && !eff.isRecycled()) eff.recycle();
                         opts.documentFormat = "image/jpeg";
                         opts.jobName = "Photo " + cur + "/" + totalPhotos;
                         res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled);
@@ -796,7 +798,8 @@ public class PrintActivity extends AppCompatActivity {
                         byte[] pwgBytes = me.print.print.PwgRasterEncoder.encodePdfPages(
                                 this, pdfBytes, selectedPages, 150, settings.grayscale, duplex, tumble,
                                 (cur, tot) -> setProgress.accept(18 + (cur * 15) / tot,
-                                        "Preparing page " + cur + " of " + tot + "..."));
+                                        "Preparing page " + cur + " of " + tot + "..."),
+                                cancelled);
                         opts.documentFormat = "image/pwg-raster";
                         opts.sides = settings.duplexIdx == 1 ? "two-sided-long-edge"
                                 : (settings.duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");

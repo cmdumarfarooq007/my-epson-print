@@ -248,6 +248,12 @@ public class IppClient {
                 return printJobWithRetry(printer, documentBytes, minimal, busyAttempt, progress, cancelled);
             }
 
+            // If transport upgraded HTTP->HTTPS on 426 and strict firmware rejected the old ipp:// printer-uri
+            if (!result.ok && (parsed.statusCode == 0x0400 || parsed.statusCode == 0x0406)
+                    && printer.ippUseTls && busyAttempt == 0) {
+                return printJobWithRetry(printer, documentBytes, opts, busyAttempt + 1, progress, cancelled);
+            }
+
             if (result.ok) {
                 result.message = msg.isEmpty() ? "Sent to " + printer.getDisplayModel() : msg;
             } else {

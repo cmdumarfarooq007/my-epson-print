@@ -49,6 +49,29 @@ public class MainActivity extends AppCompatActivity {
                 if (uri != null) openPrintScreen(uri, true);
             });
 
+    private final ActivityResultLauncher<String> locationPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (!granted) {
+                    Toast.makeText(this, "Location permission helps detect which Wi-Fi Direct printer is powered on.", Toast.LENGTH_LONG).show();
+                }
+            });
+
+    private void requestLocationIfNeededForWifiDirect() {
+        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
+        boolean hasWifiDirect = false;
+        for (PrinterInfo p : saved) {
+            if (p.wifiSsid != null && !p.wifiSsid.trim().isEmpty()) {
+                hasWifiDirect = true;
+                break;
+            }
+        }
+        if (hasWifiDirect && androidx.core.content.ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.ACCESS_FINE_LOCATION)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            locationPermissionLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION);
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -87,6 +110,7 @@ public class MainActivity extends AppCompatActivity {
         if (currentPrinter != null) {
             refreshMiniInkStatus();
         }
+        requestLocationIfNeededForWifiDirect();
     }
 
     @Override
@@ -340,9 +364,12 @@ public class MainActivity extends AppCompatActivity {
                     PrinterInfo p = saved.get(which);
                     new MaterialAlertDialogBuilder(this)
                             .setTitle(p.getDisplayModel())
-                            .setItems(new String[]{"Edit IP / Wi-Fi Direct", "Delete Printer"}, (d2, action) -> {
+                            .setItems(new String[]{"Edit IP / Wi-Fi Direct", "Reset TLS Certificate Pin", "Delete Printer"}, (d2, action) -> {
                                 if (action == 0) {
                                     showManualIpDialog(p);
+                                } else if (action == 1) {
+                                    me.print.net.LanHttp.clearPinForHost(this, p.host);
+                                    Toast.makeText(this, "Cleared pinned cert for " + p.host, Toast.LENGTH_SHORT).show();
                                 } else {
                                     LocalPrefs.deletePrinter(this, p.getUniqueKey());
                                     currentPrinter = LocalPrefs.loadPrinter(this);
@@ -408,6 +435,12 @@ public class MainActivity extends AppCompatActivity {
                     info.supportsScan = true;
                     info.supportsPrint = true;
                     selectAndConnectPrinter(info);
+                    if (!pass.isEmpty() && me.print.net.KeystoreCrypto.didLastEncryptFail()) {
+                        Toast.makeText(this, "Warning: Android Keystore failed — Wi-Fi password was not saved.", Toast.LENGTH_LONG).show();
+                    }
+                    if (!ssid.isEmpty()) {
+                        requestLocationIfNeededForWifiDirect();
+                    }
                 })
                 .setNegativeButton("Cancel", null)
                 .show();

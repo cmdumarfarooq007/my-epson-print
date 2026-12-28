@@ -40,7 +40,14 @@ public class KeystoreCrypto {
         return kg.generateKey();
     }
 
+    private static volatile boolean lastEncryptFailed = false;
+
+    public static boolean didLastEncryptFail() {
+        return lastEncryptFailed;
+    }
+
     public static String encrypt(String plaintext) {
+        lastEncryptFailed = false;
         if (plaintext == null || plaintext.isEmpty()) return "";
         if (plaintext.startsWith(PREFIX)) return plaintext;
         try {
@@ -54,6 +61,7 @@ public class KeystoreCrypto {
             System.arraycopy(ct, 0, combined, iv.length, ct.length);
             return PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
         } catch (Exception e) {
+            lastEncryptFailed = true;
             // Do not silently fall back to storing plaintext passwords
             return "";
         }
