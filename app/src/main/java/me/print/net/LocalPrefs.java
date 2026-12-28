@@ -2,10 +2,18 @@ package me.print.net;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import java.util.ArrayList;
+import java.util.List;
 import me.print.model.PrinterInfo;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class LocalPrefs {
     private static final String PREFS = "my_epson_print_prefs";
+    private static final String KEY_PRINTERS_JSON = "saved_printers_json";
+    private static final String KEY_ACTIVE_HOST = "active_printer_host";
+
+    // Legacy single-printer keys for seamless migration
     private static final String KEY_NAME = "printer_name";
     private static final String KEY_HOST = "printer_host";
     private static final String KEY_IPP_PORT = "printer_ipp_port";
@@ -16,40 +24,182 @@ public class LocalPrefs {
     private static final String KEY_ESCL_TLS = "printer_escl_tls";
     private static final String KEY_SCAN = "printer_supports_scan";
 
-    public static void savePrinter(Context ctx, PrinterInfo info) {
-        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        sp.edit()
-                .putString(KEY_NAME, info.name)
-                .putString(KEY_HOST, info.host)
-                .putInt(KEY_IPP_PORT, info.ippPort)
-                .putString(KEY_IPP_PATH, info.ippPath)
-                .putInt(KEY_ESCL_PORT, info.esclPort)
-                .putString(KEY_ESCL_PATH, info.esclPath)
-                .putBoolean(KEY_IPP_TLS, info.ippUseTls)
-                .putBoolean(KEY_ESCL_TLS, info.esclUseTls)
-                .putBoolean(KEY_SCAN, info.supportsScan)
+    // Saved print settings keys
+    private static final String KEY_SET_PAPER = "set_paper";
+    private static final String KEY_SET_BORDERLESS = "set_borderless";
+    private static final String KEY_SET_GRAYSCALE = "set_grayscale";
+    private static final String KEY_SET_QUALITY = "set_quality";
+    private static final String KEY_SET_DUPLEX = "set_duplex";
+    private static final String KEY_SET_SYSTEM_PRINT = "set_system_print";
+
+    public static class PrintSettings {
+        public int paper = 0;
+        public boolean borderless = false;
+        public boolean grayscale = false;
+        public int qualityIdx = 1;
+        public int duplexIdx = 0;
+        public boolean useSystemPrint = false;
+    }
+
+    public static void savePrintSettings(Context ctx, PrintSettings s) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(KEY_SET_PAPER, s.paper)
+                .putBoolean(KEY_SET_BORDERLESS, s.borderless)
+                .putBoolean(KEY_SET_GRAYSCALE, s.grayscale)
+                .putInt(KEY_SET_QUALITY, s.qualityIdx)
+                .putInt(KEY_SET_DUPLEX, s.duplexIdx)
+                .putBoolean(KEY_SET_SYSTEM_PRINT, s.useSystemPrint)
                 .apply();
+    }
+
+    public static PrintSettings loadPrintSettings(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        PrintSettings s = new PrintSettings();
+        s.paper = sp.getInt(KEY_SET_PAPER, 0);
+        s.borderless = sp.getBoolean(KEY_SET_BORDERLESS, false);
+        s.grayscale = sp.getBoolean(KEY_SET_GRAYSCALE, false);
+        s.qualityIdx = sp.getInt(KEY_SET_QUALITY, 1);
+        s.duplexIdx = sp.getInt(KEY_SET_DUPLEX, 0);
+        s.useSystemPrint = sp.getBoolean(KEY_SET_SYSTEM_PRINT, false);
+        return s;
+    }
+
+    public static List<PrinterInfo> loadAllPrinters(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        List<PrinterInfo> list = new ArrayList<>();
+        String json = sp.getString(KEY_PRINTERS_JSON, null);
+        if (json != null && !json.isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(json);
+                for (int i = 0; i < arr.length(); i++) {
+                    PrinterInfo p = fromJson(arr.getJSONObject(i));
+                    if (p != null) list.add(p);
+                }
+            } catch (Exception ignored) {}
+        }
+        // Migrate legacy single printer if list is empty
+        if (list.isEmpty()) {
+            String legacyHost = sp.getString(KEY_HOST, null);
+            if (legacyHost != null && !legacyHost.trim().isEmpty()) {
+                PrinterInfo info = new PrinterInfo();
+                info.name = sp.getString(KEY_NAME, "Epson Printer");
+                info.host = legacyHost;
+                info.ippPort = sp.getInt(KEY_IPP_PORT, 631);
+                info.ippPath = sp.getString(KEY_IPP_PATH, "/ipp/print");
+                info.esclPort = sp.getInt(KEY_ESCL_PORT, 80);
+                info.esclPath = sp.getString(KEY_ESCL_PATH, "/eSCL");
+                info.ippUseTls = sp.getBoolean(KEY_IPP_TLS, false);
+                info.esclUseTls = sp.getBoolean(KEY_ESCL_TLS, false);
+                info.supportsScan = sp.getBoolean(KEY_SCAN, true);
+                info.isSaved = true;
+                list.add(info);
+            }
+        }
+        return list;
+    }
+
+    public static void savePrinter(Context ctx, PrinterInfo info) {
+        if (info == null || info.host == null || info.host.trim().isEmpty()) return;
+        info.isSaved = true;
+        List<PrinterInfo> all = loadAllPrinters(ctx);
+        boolean replaced = false;
+        for (int i = 0; i < all.size(); i++) {
+            if (info.host.equalsIgnoreCase(all.get(i).host)) {
+                all.set(i, info);
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            all.add(info);
+        }
+        persistList(ctx, all, info.host);
+    }
+
+    public static void deletePrinter(Context ctx, String host) {
+        if (host == null) return;
+        List<PrinterInfo> all = loadAllPrinters(ctx);
+        all.removeIf(p -> host.equalsIgnoreCase(p.host));
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String active = sp.getString(KEY_ACTIVE_HOST, null);
+        if (host.equalsIgnoreCase(active)) {
+            active = all.isEmpty() ? null : all.get(0).host;
+        }
+        persistList(ctx, all, active);
+    }
+
+    public static void setActivePrinter(Context ctx, PrinterInfo info) {
+        savePrinter(ctx, info);
     }
 
     public static PrinterInfo loadPrinter(Context ctx) {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String host = sp.getString(KEY_HOST, null);
-        if (host == null || host.trim().isEmpty()) return null;
-        PrinterInfo info = new PrinterInfo();
-        info.name = sp.getString(KEY_NAME, "Epson Printer");
-        info.host = host;
-        info.ippPort = sp.getInt(KEY_IPP_PORT, 631);
-        info.ippPath = sp.getString(KEY_IPP_PATH, "/ipp/print");
-        info.esclPort = sp.getInt(KEY_ESCL_PORT, 80);
-        info.esclPath = sp.getString(KEY_ESCL_PATH, "/eSCL");
-        info.ippUseTls = sp.getBoolean(KEY_IPP_TLS, false);
-        info.esclUseTls = sp.getBoolean(KEY_ESCL_TLS, false);
-        info.supportsScan = sp.getBoolean(KEY_SCAN, true);
-        info.isSaved = true;
-        return info;
+        List<PrinterInfo> all = loadAllPrinters(ctx);
+        if (all.isEmpty()) return null;
+        String activeHost = sp.getString(KEY_ACTIVE_HOST, sp.getString(KEY_HOST, null));
+        if (activeHost != null) {
+            for (PrinterInfo p : all) {
+                if (activeHost.equalsIgnoreCase(p.host)) return p;
+            }
+        }
+        return all.get(0);
     }
 
     public static void clearPrinter(Context ctx) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply();
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_PRINTERS_JSON)
+                .remove(KEY_ACTIVE_HOST)
+                .remove(KEY_HOST)
+                .apply();
+    }
+
+    private static void persistList(Context ctx, List<PrinterInfo> list, String activeHost) {
+        JSONArray arr = new JSONArray();
+        for (PrinterInfo p : list) {
+            arr.put(toJson(p));
+        }
+        SharedPreferences.Editor ed = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+        ed.putString(KEY_PRINTERS_JSON, arr.toString());
+        if (activeHost != null) {
+            ed.putString(KEY_ACTIVE_HOST, activeHost);
+        } else {
+            ed.remove(KEY_ACTIVE_HOST);
+        }
+        ed.apply();
+    }
+
+    private static JSONObject toJson(PrinterInfo p) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("name", p.name);
+            o.put("host", p.host);
+            o.put("ippPort", p.ippPort);
+            o.put("ippPath", p.ippPath);
+            o.put("esclPort", p.esclPort);
+            o.put("esclPath", p.esclPath);
+            o.put("ippUseTls", p.ippUseTls);
+            o.put("esclUseTls", p.esclUseTls);
+            o.put("supportsScan", p.supportsScan);
+            o.put("supportsPrint", p.supportsPrint);
+        } catch (Exception ignored) {}
+        return o;
+    }
+
+    private static PrinterInfo fromJson(JSONObject o) {
+        String host = o.optString("host", "").trim();
+        if (host.isEmpty()) return null;
+        PrinterInfo p = new PrinterInfo();
+        p.name = o.optString("name", "Epson Printer");
+        p.host = host;
+        p.ippPort = o.optInt("ippPort", 631);
+        p.ippPath = o.optString("ippPath", "/ipp/print");
+        p.esclPort = o.optInt("esclPort", 80);
+        p.esclPath = o.optString("esclPath", "/eSCL");
+        p.ippUseTls = o.optBoolean("ippUseTls", false);
+        p.esclUseTls = o.optBoolean("esclUseTls", false);
+        p.supportsScan = o.optBoolean("supportsScan", true);
+        p.supportsPrint = o.optBoolean("supportsPrint", true);
+        p.isSaved = true;
+        return p;
     }
 }

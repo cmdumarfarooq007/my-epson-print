@@ -78,7 +78,7 @@ public class IppClient {
             writeAdditionalString(out, VAL_KEYWORD, "sides-supported");
             out.writeByte(TAG_END);
 
-            byte[] response = postIpp(printer.getIppHttpUrl(), buf.toByteArray(), 6000, 8000);
+            byte[] response = postIpp(printer, buf.toByteArray(), 6000, 8000);
             if (response.length < 8) {
                 status.errorMessage = "Empty IPP response";
                 return status;
@@ -152,7 +152,7 @@ public class IppClient {
             out.writeByte(TAG_END);
             out.write(documentBytes);
 
-            byte[] response = postIpp(printer.getIppHttpUrl(), buf.toByteArray(), 8000, 30000);
+            byte[] response = postIpp(printer, buf.toByteArray(), 8000, 30000);
             IppResponse parsed = parseResponse(response);
             result.ippStatus = parsed.statusCode;
             result.ok = parsed.statusCode < 0x0400;
@@ -185,11 +185,11 @@ public class IppClient {
         return result;
     }
 
-    private static byte[] postIpp(String urlStr, byte[] payload, int connectTimeout, int readTimeout) throws IOException {
-        return postIppWithUpgrade(urlStr, payload, connectTimeout, readTimeout, true);
+    private static byte[] postIpp(PrinterInfo printer, byte[] payload, int connectTimeout, int readTimeout) throws IOException {
+        return postIppWithUpgrade(printer, printer.getIppHttpUrl(), payload, connectTimeout, readTimeout, true);
     }
 
-    private static byte[] postIppWithUpgrade(String urlStr, byte[] payload, int connectTimeout, int readTimeout, boolean allowUpgrade) throws IOException {
+    private static byte[] postIppWithUpgrade(PrinterInfo printer, String urlStr, byte[] payload, int connectTimeout, int readTimeout, boolean allowUpgrade) throws IOException {
         HttpURLConnection conn = LanHttp.openConnection(urlStr);
         conn.setInstanceFollowRedirects(false);
         conn.setRequestMethod("POST");
@@ -208,13 +208,18 @@ public class IppClient {
             conn.disconnect();
             String httpsUrl = "https://" + urlStr.substring("http://".length());
             try {
-                return postIppWithUpgrade(httpsUrl, payload, connectTimeout, readTimeout, false);
+                byte[] res = postIppWithUpgrade(printer, httpsUrl, payload, connectTimeout, readTimeout, false);
+                printer.ippUseTls = true;
+                return res;
             } catch (IOException tlsOnSamePort) {
                 // Some Epson firmware exposes IPPS on port 443 instead of 631
                 URL u = new URL(httpsUrl);
                 if (u.getPort() != 443) {
                     String altUrl = "https://" + u.getHost() + ":443" + u.getFile();
-                    return postIppWithUpgrade(altUrl, payload, connectTimeout, readTimeout, false);
+                    byte[] res = postIppWithUpgrade(printer, altUrl, payload, connectTimeout, readTimeout, false);
+                    printer.ippUseTls = true;
+                    printer.ippPort = 443;
+                    return res;
                 }
                 throw tlsOnSamePort;
             }
@@ -223,7 +228,11 @@ public class IppClient {
             String loc = conn.getHeaderField("Location");
             conn.disconnect();
             if (loc != null && !loc.isEmpty()) {
-                return postIppWithUpgrade(loc, payload, connectTimeout, readTimeout, false);
+                byte[] res = postIppWithUpgrade(printer, loc, payload, connectTimeout, readTimeout, false);
+                URL u = new URL(loc);
+                printer.ippUseTls = "https".equalsIgnoreCase(u.getProtocol());
+                if (u.getPort() > 0) printer.ippPort = u.getPort();
+                return res;
             }
         }
         InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();

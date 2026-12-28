@@ -62,6 +62,9 @@ public class StatusActivity extends AppCompatActivity {
         txtStatusState.setText("Refreshing from " + printer.host + "...");
         executor.execute(() -> {
             PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(printer);
+            if (st.ok) {
+                LocalPrefs.savePrinter(this, printer);
+            }
             mainHandler.post(() -> {
                 if (isFinishing()) return;
                 if (!st.ok) {

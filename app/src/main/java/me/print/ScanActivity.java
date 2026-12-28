@@ -123,29 +123,61 @@ public class ScanActivity extends AppCompatActivity {
 
         executor.execute(() -> {
             try {
-                byte[] bytes = EsclClient.scanOnce(printer, opts);
-                // Persist any auto-discovered port/TLS switch made during scanOnce
+                java.util.List<byte[]> pages = EsclClient.scanAllPages(printer, opts);
+                // Persist any auto-discovered port/TLS switch made during scan
                 LocalPrefs.savePrinter(this, printer);
+
+                boolean saveAsPdf = asPdf || pages.size() > 1;
+                byte[] outputBytes;
+                if (pages.size() > 1 && !asPdf) {
+                    // Multiple ADF pages scanned as JPEG -> merge into single multi-page PDF
+                    outputBytes = me.print.print.PrintHelper.mergeImagesToPdf(pages);
+                } else {
+                    outputBytes = pages.get(0);
+                }
+
+                lastScanMime = saveAsPdf ? "application/pdf" : "image/jpeg";
                 File dir = new File(getCacheDir(), "scans");
                 if (!dir.exists()) dir.mkdirs();
                 String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-                File out = new File(dir, "scan_" + ts + (asPdf ? ".pdf" : ".jpg"));
+                File out = new File(dir, "scan_" + ts + (saveAsPdf ? ".pdf" : ".jpg"));
                 try (FileOutputStream fos = new FileOutputStream(out)) {
-                    fos.write(bytes);
+                    fos.write(outputBytes);
                 }
                 lastScanFile = out;
 
                 Bitmap preview = null;
-                if (!asPdf) {
-                    preview = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                int pdfPages = pages.size();
+                if (!saveAsPdf) {
+                    preview = BitmapFactory.decodeByteArray(outputBytes, 0, outputBytes.length);
+                } else {
+                    try {
+                        android.os.ParcelFileDescriptor pfd = android.os.ParcelFileDescriptor.open(
+                                out, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+                        android.graphics.pdf.PdfRenderer renderer = new android.graphics.pdf.PdfRenderer(pfd);
+                        pdfPages = renderer.getPageCount();
+                        if (pdfPages > 0) {
+                            android.graphics.pdf.PdfRenderer.Page page = renderer.openPage(0);
+                            preview = Bitmap.createBitmap(
+                                    Math.max(1, page.getWidth() * 2),
+                                    Math.max(1, page.getHeight() * 2),
+                                    Bitmap.Config.ARGB_8888);
+                            preview.eraseColor(android.graphics.Color.WHITE);
+                            page.render(preview, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                            page.close();
+                        }
+                        renderer.close();
+                        pfd.close();
+                    } catch (Exception ignored) {}
                 }
                 final Bitmap finalPreview = preview;
-                final int kb = Math.max(1, bytes.length / 1024);
+                final int finalPages = pdfPages;
+                final int kb = Math.max(1, outputBytes.length / 1024);
 
                 mainHandler.post(() -> {
                     btnStartScan.setEnabled(true);
                     cardScanResult.setVisibility(View.VISIBLE);
-                    txtScanStatus.setText("✓ Scan complete!");
+                    txtScanStatus.setText("✓ Scan complete! (" + finalPages + (finalPages == 1 ? " page)" : " pages)"));
                     txtScanInfo.setText(out.getName() + "  ·  " + kb + " KB");
                     if (finalPreview != null) {
                         imgScanned.setVisibility(View.VISIBLE);

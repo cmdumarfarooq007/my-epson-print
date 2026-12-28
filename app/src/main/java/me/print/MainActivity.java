@@ -152,6 +152,10 @@ public class MainActivity extends AppCompatActivity {
         if (p == null) return;
         executor.execute(() -> {
             PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(p);
+            if (st.ok) {
+                // Persist any HTTP 426 -> IPPS/HTTPS upgrade
+                LocalPrefs.savePrinter(this, p);
+            }
             mainHandler.post(() -> {
                 if (isFinishing() || !st.ok || st.inkLevels.isEmpty()) return;
                 layoutInkMini.removeAllViews();
@@ -205,28 +209,45 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showDiscoveryDialog() {
-        List<PrinterInfo> discovered = new ArrayList<>();
+        List<PrinterInfo> combined = new ArrayList<>(LocalPrefs.loadAllPrinters(this));
         List<String> labels = new ArrayList<>();
-        labels.add("Scanning Wi-Fi for Epson printers...");
+        Runnable rebuildLabels = () -> {
+            labels.clear();
+            for (PrinterInfo p : combined) {
+                String tag = (currentPrinter != null && p.host.equalsIgnoreCase(currentPrinter.host))
+                        ? "  [Active]" : (p.isSaved ? "  [Saved]" : "  [Found]");
+                labels.add(p.getDisplayModel() + tag + "\n" + p.host
+                        + (p.supportsScan ? "  ·  Print + Scan" : "  ·  Print")
+                        + (p.ippUseTls ? "  ·  IPPS" : ""));
+            }
+            if (labels.isEmpty()) {
+                labels.add("Scanning Wi-Fi for Epson printers...");
+            }
+        };
+        rebuildLabels.run();
 
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 this, android.R.layout.simple_list_item_1, labels);
 
         AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle("Select Wi-Fi Printer")
+                .setTitle("Printers (Tap to switch)")
                 .setAdapter(adapter, (d, which) -> {
-                    if (which >= 0 && which < discovered.size()) {
+                    if (which >= 0 && which < combined.size()) {
                         discovery.stop();
-                        currentPrinter = discovered.get(which);
+                        currentPrinter = combined.get(which);
                         LocalPrefs.savePrinter(this, currentPrinter);
                         renderPrinterHeader();
                         refreshMiniInkStatus();
-                        Toast.makeText(this, "Selected " + currentPrinter.getDisplayModel(), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Switched to " + currentPrinter.getDisplayModel(), Toast.LENGTH_SHORT).show();
                     }
                 })
-                .setNeutralButton("Enter IP Manually", (d, w) -> {
+                .setNeutralButton("Enter IP", (d, w) -> {
                     discovery.stop();
                     showManualIpDialog();
+                })
+                .setPositiveButton("Manage Saved", (d, w) -> {
+                    discovery.stop();
+                    showManageSavedDialog();
                 })
                 .setNegativeButton("Close", (d, w) -> discovery.stop())
                 .setOnCancelListener(d -> discovery.stop())
@@ -237,25 +258,54 @@ public class MainActivity extends AppCompatActivity {
         discovery.start(7000, new PrinterDiscovery.Callback() {
             @Override
             public void onUpdate(List<PrinterInfo> printers) {
-                discovered.clear();
-                discovered.addAll(printers);
-                labels.clear();
-                for (PrinterInfo p : printers) {
-                    labels.add(p.getDisplayModel() + "\n" + p.host
-                            + (p.supportsScan ? "  ·  Print + Scan" : "  ·  Print"));
+                for (PrinterInfo np : printers) {
+                    boolean merged = false;
+                    for (int i = 0; i < combined.size(); i++) {
+                        if (combined.get(i).host.equalsIgnoreCase(np.host)) {
+                            np.isSaved = combined.get(i).isSaved;
+                            combined.set(i, np);
+                            merged = true;
+                            break;
+                        }
+                    }
+                    if (!merged) combined.add(np);
                 }
+                rebuildLabels.run();
                 adapter.notifyDataSetChanged();
             }
 
             @Override
             public void onFinished(List<PrinterInfo> printers) {
-                if (printers.isEmpty() && !isFinishing() && dialog.isShowing()) {
+                if (combined.isEmpty() && !isFinishing() && dialog.isShowing()) {
                     labels.clear();
-                    labels.add("No printers found via mDNS.\nTap 'Enter IP Manually' below.");
+                    labels.add("No printers found via mDNS.\nTap 'Enter IP' below.");
                     adapter.notifyDataSetChanged();
                 }
             }
         });
+    }
+
+    private void showManageSavedDialog() {
+        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
+        if (saved.isEmpty()) {
+            Toast.makeText(this, "No saved printers yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] items = new String[saved.size()];
+        for (int i = 0; i < saved.size(); i++) {
+            items[i] = "Delete " + saved.get(i).getDisplayModel() + " (" + saved.get(i).host + ")";
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Remove Saved Printer")
+                .setItems(items, (d, which) -> {
+                    LocalPrefs.deletePrinter(this, saved.get(which).host);
+                    currentPrinter = LocalPrefs.loadPrinter(this);
+                    renderPrinterHeader();
+                    refreshMiniInkStatus();
+                    Toast.makeText(this, "Removed " + saved.get(which).getDisplayModel(), Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void showManualIpDialog() {

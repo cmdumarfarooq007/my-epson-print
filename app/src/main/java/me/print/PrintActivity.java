@@ -13,15 +13,21 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import me.print.model.PrinterInfo;
@@ -35,8 +41,15 @@ public class PrintActivity extends AppCompatActivity {
     private boolean isPdf = false;
     private PrinterInfo printer;
     private Bitmap loadedBitmap;
+    private final List<Bitmap> photoList = new ArrayList<>();
+    private int photosPerPage = 1; // 1 = free drag/resize, 2 = 2-up, 4 = 4-up
 
-    // Print Settings state (mirrors Epson iPrint Print Settings)
+    // PDF pager state
+    private int pdfPageCount = 1;
+    private int currentPdfPage = 0;
+    private String pageRangeSpec = "All";
+
+    // Persisted Print Settings state (mirrors Epson iPrint Print Settings)
     private int copies = 1;
     private int paper = PrintHelper.PAPER_A4;
     private boolean borderless = false;
@@ -45,12 +58,13 @@ public class PrintActivity extends AppCompatActivity {
     private int qualityIdx = 1; // 0=Draft, 1=Standard, 2=High
     private boolean useSystemPrint = false;
     private boolean fillMode = false;
-    private androidx.appcompat.app.AlertDialog settingsDialog;
+    private AlertDialog settingsDialog;
 
     private PrintCanvasView printCanvas;
     private ImageView imgPdfPreview;
-    private TextView txtPaperBadge, txtPrintStatus;
-    private MaterialButton btnReset, btnRotatePhoto, btnFill, btnPrint;
+    private View layoutPdfPager;
+    private TextView txtPaperBadge, txtPrintStatus, txtPageCounter;
+    private MaterialButton btnAddPhoto, btnReset, btnRotatePhoto, btnFill, btnPrint;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -60,11 +74,28 @@ public class PrintActivity extends AppCompatActivity {
     };
     private static final String[] QUALITY_LABELS = new String[]{"Draft", "Standard", "High"};
     private static final String[] DUPLEX_LABELS = new String[]{"Off", "Long edge", "Short edge"};
+    private static final String[] NUP_LABELS = new String[]{
+            "1 photo (Free Drag & Resize)", "2 photos per page (2-up)", "4 photos per page (4-up)"
+    };
+
+    private final ActivityResultLauncher<String[]> addPhotoPicker =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                if (uri != null) addExtraPhoto(uri);
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_print);
+
+        // Restore persisted print settings
+        LocalPrefs.PrintSettings saved = LocalPrefs.loadPrintSettings(this);
+        paper = saved.paper;
+        borderless = saved.borderless;
+        grayscale = saved.grayscale;
+        qualityIdx = saved.qualityIdx;
+        duplexIdx = saved.duplexIdx;
+        useSystemPrint = saved.useSystemPrint;
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         toolbar.setNavigationIcon(androidx.appcompat.R.drawable.abc_ic_ab_back_material);
@@ -72,8 +103,11 @@ public class PrintActivity extends AppCompatActivity {
 
         printCanvas = findViewById(R.id.printCanvas);
         imgPdfPreview = findViewById(R.id.imgPdfPreview);
+        layoutPdfPager = findViewById(R.id.layoutPdfPager);
         txtPaperBadge = findViewById(R.id.txtPaperBadge);
         txtPrintStatus = findViewById(R.id.txtPrintStatus);
+        txtPageCounter = findViewById(R.id.txtPageCounter);
+        btnAddPhoto = findViewById(R.id.btnAddPhoto);
         btnReset = findViewById(R.id.btnReset);
         btnRotatePhoto = findViewById(R.id.btnRotatePhoto);
         btnFill = findViewById(R.id.btnFill);
@@ -85,18 +119,37 @@ public class PrintActivity extends AppCompatActivity {
         findViewById(R.id.btnPrintSettings).setOnClickListener(v -> showSettingsDialog());
         txtPaperBadge.setOnClickListener(v -> showSettingsDialog());
 
+        btnAddPhoto.setOnClickListener(v -> {
+            if (photoList.size() >= 4) {
+                Toast.makeText(this, "Up to 4 photos per sheet supported", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            addPhotoPicker.launch(new String[]{"image/*"});
+        });
+
         btnReset.setOnClickListener(v -> {
             fillMode = false;
             btnFill.setText("FILL");
             printCanvas.resetPlacement();
         });
         btnRotatePhoto.setOnClickListener(v -> {
-            if (loadedBitmap == null) return;
-            Matrix m = new Matrix();
-            m.postRotate(90);
-            loadedBitmap = Bitmap.createBitmap(
-                    loadedBitmap, 0, 0, loadedBitmap.getWidth(), loadedBitmap.getHeight(), m, true);
-            printCanvas.setBitmap(loadedBitmap, true);
+            if (photoList.isEmpty()) return;
+            if (photosPerPage == 1 && loadedBitmap != null) {
+                Matrix m = new Matrix();
+                m.postRotate(90);
+                loadedBitmap = Bitmap.createBitmap(
+                        loadedBitmap, 0, 0, loadedBitmap.getWidth(), loadedBitmap.getHeight(), m, true);
+                photoList.set(0, loadedBitmap);
+                printCanvas.setBitmap(loadedBitmap, true);
+            } else {
+                // Rotate last added photo in collage mode
+                int idx = photoList.size() - 1;
+                Bitmap b = photoList.get(idx);
+                Matrix m = new Matrix();
+                m.postRotate(90);
+                photoList.set(idx, Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true));
+                refreshPhotoCanvas();
+            }
         });
         btnFill.setText("FILL");
         btnFill.setOnClickListener(v -> {
@@ -110,18 +163,43 @@ public class PrintActivity extends AppCompatActivity {
             }
         });
 
+        findViewById(R.id.btnPrevPage).setOnClickListener(v -> {
+            if (currentPdfPage > 0) {
+                currentPdfPage--;
+                renderPdfPreviewPage(currentPdfPage);
+            }
+        });
+        findViewById(R.id.btnNextPage).setOnClickListener(v -> {
+            if (currentPdfPage < pdfPageCount - 1) {
+                currentPdfPage++;
+                renderPdfPreviewPage(currentPdfPage);
+            }
+        });
+
         btnPrint.setOnClickListener(v -> executePrint());
 
         if (isPdf) {
             printCanvas.setVisibility(View.GONE);
             imgPdfPreview.setVisibility(View.VISIBLE);
+            btnAddPhoto.setVisibility(View.GONE);
             btnReset.setVisibility(View.GONE);
             btnRotatePhoto.setVisibility(View.GONE);
             btnFill.setVisibility(View.GONE);
-            txtPrintStatus.setText("Tap gear icon for Copies, Paper, Color & Duplex");
+            txtPrintStatus.setText("Tap gear icon for Copies, Page Range, Paper & Duplex");
         }
         updatePaperBadge();
         loadPreview();
+    }
+
+    private void persistSettings() {
+        LocalPrefs.PrintSettings s = new LocalPrefs.PrintSettings();
+        s.paper = paper;
+        s.borderless = borderless;
+        s.grayscale = grayscale;
+        s.qualityIdx = qualityIdx;
+        s.duplexIdx = duplexIdx;
+        s.useSystemPrint = useSystemPrint;
+        LocalPrefs.savePrintSettings(this, s);
     }
 
     private void resolveIntent(Intent intent) {
@@ -142,7 +220,41 @@ public class PrintActivity extends AppCompatActivity {
     private void updatePaperBadge() {
         String label = PAPER_LABELS[paper];
         String colorTag = grayscale ? " · B&W" : "";
-        txtPaperBadge.setText(label + colorTag);
+        String nupTag = (!isPdf && photosPerPage > 1) ? (" · " + photosPerPage + "-up") : "";
+        txtPaperBadge.setText(label + colorTag + nupTag);
+    }
+
+    private void addExtraPhoto(Uri uri) {
+        executor.execute(() -> {
+            try {
+                Bitmap b = PrintHelper.decodeBitmap(this, uri, 2000);
+                photoList.add(b);
+                if (photoList.size() == 2 && photosPerPage < 2) photosPerPage = 2;
+                else if (photoList.size() >= 3 && photosPerPage < 4) photosPerPage = 4;
+                mainHandler.post(() -> {
+                    updatePaperBadge();
+                    refreshPhotoCanvas();
+                    txtPrintStatus.setText(photoList.size() + " photos on sheet (" + photosPerPage + "-up)");
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> Toast.makeText(this, "Error adding photo: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void refreshPhotoCanvas() {
+        if (photoList.isEmpty()) return;
+        printCanvas.setPaper(paper);
+        printCanvas.setBorderless(borderless);
+        printCanvas.setGrayscale(grayscale);
+        if (photosPerPage == 1 || photoList.size() == 1) {
+            loadedBitmap = photoList.get(0);
+            printCanvas.setBitmap(loadedBitmap, true);
+        } else {
+            int[] sz = printCanvas.getPageSizePts();
+            Bitmap sheet = PrintHelper.renderNupSheet(photoList, photosPerPage, sz[0], sz[1], borderless, grayscale);
+            printCanvas.setBitmap(sheet, true);
+        }
     }
 
     private void loadPreview() {
@@ -151,35 +263,45 @@ public class PrintActivity extends AppCompatActivity {
             btnPrint.setEnabled(false);
             return;
         }
+        if (isPdf) {
+            renderPdfPreviewPage(0);
+        } else {
+            executor.execute(() -> {
+                try {
+                    loadedBitmap = PrintHelper.decodeBitmap(this, fileUri, 2400);
+                    photoList.clear();
+                    photoList.add(loadedBitmap);
+                    mainHandler.post(this::refreshPhotoCanvas);
+                } catch (Exception e) {
+                    mainHandler.post(() -> txtPrintStatus.setText("Preview error: " + e.getMessage()));
+                }
+            });
+        }
+    }
+
+    private void renderPdfPreviewPage(int pageIndex) {
         executor.execute(() -> {
             try {
-                if (isPdf) {
-                    ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(fileUri, "r");
-                    if (pfd != null) {
-                        PdfRenderer renderer = new PdfRenderer(pfd);
-                        int pageCount = renderer.getPageCount();
-                        PdfRenderer.Page page = renderer.openPage(0);
-                        Bitmap bmp = Bitmap.createBitmap(
-                                Math.max(1, page.getWidth() * 2),
-                                Math.max(1, page.getHeight() * 2),
-                                Bitmap.Config.ARGB_8888);
-                        bmp.eraseColor(Color.WHITE);
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                        page.close();
-                        renderer.close();
-                        pfd.close();
-                        mainHandler.post(() -> {
-                            imgPdfPreview.setImageBitmap(bmp);
-                            txtPrintStatus.setText("PDF · " + pageCount + (pageCount == 1 ? " page" : " pages"));
-                        });
-                    }
-                } else {
-                    loadedBitmap = PrintHelper.decodeBitmap(this, fileUri, 2400);
+                ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(fileUri, "r");
+                if (pfd != null) {
+                    PdfRenderer renderer = new PdfRenderer(pfd);
+                    pdfPageCount = Math.max(1, renderer.getPageCount());
+                    currentPdfPage = Math.max(0, Math.min(pageIndex, pdfPageCount - 1));
+                    PdfRenderer.Page page = renderer.openPage(currentPdfPage);
+                    Bitmap bmp = Bitmap.createBitmap(
+                            Math.max(1, page.getWidth() * 2),
+                            Math.max(1, page.getHeight() * 2),
+                            Bitmap.Config.ARGB_8888);
+                    bmp.eraseColor(Color.WHITE);
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                    page.close();
+                    renderer.close();
+                    pfd.close();
                     mainHandler.post(() -> {
-                        printCanvas.setPaper(paper);
-                        printCanvas.setBorderless(borderless);
-                        printCanvas.setGrayscale(grayscale);
-                        printCanvas.setBitmap(loadedBitmap, true);
+                        imgPdfPreview.setImageBitmap(bmp);
+                        txtPageCounter.setText((currentPdfPage + 1) + " / " + pdfPageCount);
+                        layoutPdfPager.setVisibility(pdfPageCount > 1 ? View.VISIBLE : View.GONE);
+                        txtPrintStatus.setText("PDF · Pages: " + pageRangeSpec + " (" + pdfPageCount + " total)");
                     });
                 }
             } catch (Exception e) {
@@ -206,7 +328,6 @@ public class PrintActivity extends AppCompatActivity {
         list.setPadding((int) (16 * d), (int) (8 * d), (int) (16 * d), (int) (8 * d));
         sv.addView(list);
 
-        // Printer row
         addSettingRow(list, "Printer", printer != null ? printer.getDisplayModel() : "None (System Print)", null);
 
         // Copies row
@@ -249,19 +370,53 @@ public class PrintActivity extends AppCompatActivity {
         list.addView(copiesRow);
         addDivider(list);
 
-        // Paper Size
+        if (isPdf) {
+            addSettingRow(list, "Page Range", pageRangeSpec, v -> {
+                EditText edt = new EditText(this);
+                edt.setHint("All, or e.g. 1-3, 5");
+                edt.setText("All".equalsIgnoreCase(pageRangeSpec) ? "" : pageRangeSpec);
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("Page Range (1–" + pdfPageCount + ")")
+                        .setView(edt)
+                        .setPositiveButton("Apply", (d1, w) -> {
+                            String raw = edt.getText().toString().trim();
+                            pageRangeSpec = raw.isEmpty() ? "All" : raw;
+                            txtPrintStatus.setText("PDF · Pages: " + pageRangeSpec + " (" + pdfPageCount + " total)");
+                            reopenSettings();
+                        })
+                        .setNegativeButton("All Pages", (d1, w) -> {
+                            pageRangeSpec = "All";
+                            txtPrintStatus.setText("PDF · Pages: All (" + pdfPageCount + " total)");
+                            reopenSettings();
+                        })
+                        .show();
+            });
+        } else {
+            int nupIdx = photosPerPage == 4 ? 2 : (photosPerPage == 2 ? 1 : 0);
+            addSettingRow(list, "Photos / Page", NUP_LABELS[nupIdx], v ->
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle("Photos per Page")
+                            .setSingleChoiceItems(NUP_LABELS, nupIdx, (d1, which) -> {
+                                photosPerPage = which == 2 ? 4 : (which == 1 ? 2 : 1);
+                                updatePaperBadge();
+                                refreshPhotoCanvas();
+                                d1.dismiss();
+                                reopenSettings();
+                            }).show());
+        }
+
         addSettingRow(list, "Paper Size", PAPER_LABELS[paper], v ->
                 new MaterialAlertDialogBuilder(this)
                         .setTitle("Paper Size")
                         .setSingleChoiceItems(PAPER_LABELS, paper, (d1, which) -> {
                             paper = which;
-                            printCanvas.setPaper(paper);
+                            persistSettings();
                             updatePaperBadge();
+                            if (!isPdf) refreshPhotoCanvas();
                             d1.dismiss();
                             reopenSettings();
                         }).show());
 
-        // Layout (Borders / Borderless)
         if (!isPdf) {
             addSettingRow(list, "Layout", borderless ? "Borderless" : "Borders", v -> {
                 String[] opts = new String[]{"Borders", "Borderless"};
@@ -269,56 +424,57 @@ public class PrintActivity extends AppCompatActivity {
                         .setTitle("Layout")
                         .setSingleChoiceItems(opts, borderless ? 1 : 0, (d1, which) -> {
                             borderless = (which == 1);
-                            printCanvas.setBorderless(borderless);
+                            persistSettings();
+                            refreshPhotoCanvas();
                             d1.dismiss();
                             reopenSettings();
                         }).show();
             });
         }
 
-        // Print Quality
         addSettingRow(list, "Print Quality", QUALITY_LABELS[qualityIdx], v ->
                 new MaterialAlertDialogBuilder(this)
                         .setTitle("Print Quality")
                         .setSingleChoiceItems(QUALITY_LABELS, qualityIdx, (d1, which) -> {
                             qualityIdx = which;
+                            persistSettings();
                             d1.dismiss();
                             reopenSettings();
                         }).show());
 
-        // Color
         addSettingRow(list, "Color", grayscale ? "B&W" : "Color", v -> {
             String[] opts = new String[]{"Color", "B&W"};
             new MaterialAlertDialogBuilder(this)
                     .setTitle("Color")
                     .setSingleChoiceItems(opts, grayscale ? 1 : 0, (d1, which) -> {
                         grayscale = (which == 1);
-                        printCanvas.setGrayscale(grayscale);
+                        persistSettings();
                         updatePaperBadge();
+                        if (!isPdf) refreshPhotoCanvas();
                         d1.dismiss();
-                        showSettingsDialog();
+                        reopenSettings();
                     }).show();
         });
 
-        // 2-Sided Printing
         addSettingRow(list, "2-Sided Printing", DUPLEX_LABELS[duplexIdx], v ->
                 new MaterialAlertDialogBuilder(this)
                         .setTitle("2-Sided Printing")
                         .setSingleChoiceItems(DUPLEX_LABELS, duplexIdx, (d1, which) -> {
                             duplexIdx = which;
+                            persistSettings();
                             d1.dismiss();
                             reopenSettings();
                         }).show());
 
-        // Print Method
         addSettingRow(list, "Print Method", useSystemPrint ? "Android Print Service" : "Direct Wi-Fi IPP", v -> {
             String[] opts = new String[]{"Direct Wi-Fi IPP", "Android Print Service"};
             new MaterialAlertDialogBuilder(this)
                     .setTitle("Print Method")
                     .setSingleChoiceItems(opts, useSystemPrint ? 1 : 0, (d1, which) -> {
                         useSystemPrint = (which == 1);
+                        persistSettings();
                         d1.dismiss();
-                        showSettingsDialog();
+                        reopenSettings();
                     }).show();
         });
 
@@ -368,7 +524,7 @@ public class PrintActivity extends AppCompatActivity {
         if (isPdf) {
             return PrintHelper.readUriBytes(this, fileUri);
         } else {
-            Bitmap bmp = loadedBitmap != null ? loadedBitmap : PrintHelper.decodeBitmap(this, fileUri, 3000);
+            Bitmap bmp = printCanvas.getBitmap() != null ? printCanvas.getBitmap() : PrintHelper.decodeBitmap(this, fileUri, 3000);
             int[] sz = printCanvas.getPageSizePts();
             RectF rect = printCanvas.getPhotoRectOnPdfPage(sz[0], sz[1]);
             return PrintHelper.renderBitmapToPdfPlaced(bmp, sz[0], sz[1], rect, borderless, grayscale);
@@ -384,7 +540,7 @@ public class PrintActivity extends AppCompatActivity {
                     byte[] pdfBytes = preparePdfBytes();
                     mainHandler.post(() -> {
                         btnPrint.setEnabled(true);
-                        txtPrintStatus.setText("Drag photo to move · Pinch or drag corner to resize");
+                        txtPrintStatus.setText("Ready to print");
                         PrintHelper.printViaAndroidManager(this, "My Epson Print", pdfBytes, paper, copies);
                     });
                 } catch (Exception e) {
@@ -413,9 +569,7 @@ public class PrintActivity extends AppCompatActivity {
             try {
                 IppClient.PrintResult res;
                 if (!isPdf) {
-                    // Epson L6390 / L6460 often reject application/pdf over IPP (0x40a),
-                    // whereas image/jpeg is universally supported.
-                    Bitmap bmp = loadedBitmap != null ? loadedBitmap : PrintHelper.decodeBitmap(this, fileUri, 3000);
+                    Bitmap bmp = printCanvas.getBitmap() != null ? printCanvas.getBitmap() : PrintHelper.decodeBitmap(this, fileUri, 3000);
                     int[] sz = printCanvas.getPageSizePts();
                     RectF rect = printCanvas.getPhotoRectOnPdfPage(sz[0], sz[1]);
                     byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(bmp, sz[0], sz[1], rect, borderless, grayscale);
@@ -428,23 +582,35 @@ public class PrintActivity extends AppCompatActivity {
                     }
                 } else {
                     byte[] pdfBytes = PrintHelper.readUriBytes(this, fileUri);
-                    opts.documentFormat = "application/pdf";
-                    res = IppClient.printJob(printer, pdfBytes, opts);
+                    int total = Math.max(1, PrintHelper.getPdfPageCount(this, pdfBytes));
+                    List<Integer> selectedPages = PrintHelper.parsePageRange(pageRangeSpec, total);
+                    if ("All".equalsIgnoreCase(pageRangeSpec.trim())) {
+                        opts.documentFormat = "application/pdf";
+                        res = IppClient.printJob(printer, pdfBytes, opts);
+                    } else {
+                        res = new IppClient.PrintResult();
+                        res.ippStatus = IppClient.IPP_FORMAT_NOT_SUPPORTED;
+                        res.ok = false;
+                    }
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED) {
-                        // Fallback: rasterize ALL PDF pages to JPEG for Epson IPP
-                        int pageCount = Math.max(1, PrintHelper.getPdfPageCount(this, pdfBytes));
                         opts.documentFormat = "image/jpeg";
                         opts.sides = "one-sided";
-                        for (int p = 0; p < pageCount; p++) {
-                            final int cur = p + 1;
+                        int totalSel = selectedPages.size();
+                        for (int i = 0; i < totalSel; i++) {
+                            int pageIdx = selectedPages.get(i);
+                            final int num = i + 1;
+                            final int dispPage = pageIdx + 1;
                             mainHandler.post(() ->
-                                    txtPrintStatus.setText("Sending PDF page " + cur + " of " + pageCount + "..."));
-                            byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, p);
-                            opts.jobName = "PDF Page " + cur + "/" + pageCount;
+                                    txtPrintStatus.setText("Sending page " + dispPage + " (" + num + "/" + totalSel + ")..."));
+                            byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx);
+                            opts.jobName = "PDF Page " + dispPage;
                             res = IppClient.printJob(printer, jpegPage, opts);
                             if (!res.ok) break;
                         }
                     }
+                }
+                if (res.ok) {
+                    LocalPrefs.savePrinter(this, printer);
                 }
                 final IppClient.PrintResult finalRes = res;
                 mainHandler.post(() -> {

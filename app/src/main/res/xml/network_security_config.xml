@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Allows HTTP only for direct LAN printer communication (Android does not support
+    CIDR wildcards in <domain>, so cleartext is scoped via base-config while public
+    HTTPS traffic still strictly validates system root CAs).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

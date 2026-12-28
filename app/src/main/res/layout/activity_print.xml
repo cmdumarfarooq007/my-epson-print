@@ -74,6 +74,55 @@
             android:textStyle="bold"
             android:elevation="3dp" />
 
+        <!-- PDF Page Switcher (shown only for multi-page PDFs) -->
+        <LinearLayout
+            android:id="@+id/layoutPdfPager"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="40dp"
+            android:background="#E6FFFFFF"
+            android:elevation="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:visibility="gone">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnPrevPage"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="40dp"
+                android:layout_height="36dp"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="‹"
+                android:textSize="20sp" />
+
+            <TextView
+                android:id="@+id/txtPageCounter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="1 / 1"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnNextPage"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="40dp"
+                android:layout_height="36dp"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="›"
+                android:textSize="20sp" />
+        </LinearLayout>
+
         <!-- Hint / Status Chip at bottom of canvas -->
         <TextView
             android:id="@+id/txtPrintStatus"
@@ -91,7 +140,7 @@
             android:textSize="11sp" />
     </FrameLayout>
 
-    <!-- Bottom Action Bar (like Epson iPrint: RESET | ROTATE | PRINT) -->
+    <!-- Bottom Action Bar (like Epson iPrint: + | RESET | ROTATE | FILL | PRINT) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="60dp"
@@ -99,14 +148,29 @@
         android:elevation="8dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingStart="8dp"
-        android:paddingEnd="12dp">
+        android:paddingStart="4dp"
+        android:paddingEnd="10dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAddPhoto"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:minWidth="0dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="+ ADD"
+            android:textColor="@color/epson_blue"
+            android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnReset"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
+            android:minWidth="0dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
             android:text="RESET"
             android:textColor="@color/epson_blue"
             android:textStyle="bold" />
@@ -116,6 +180,9 @@
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
+            android:minWidth="0dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
             android:text="ROTATE"
             android:textColor="@color/epson_blue"
             android:textStyle="bold" />
@@ -125,7 +192,10 @@
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
-            android:text="FIT"
+            android:minWidth="0dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="FILL"
             android:textColor="@color/epson_blue"
             android:textStyle="bold" />
 
@@ -136,7 +206,7 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnPrint"
-            android:layout_width="112dp"
+            android:layout_width="96dp"
             android:layout_height="44dp"
             android:text="PRINT"
             android:textStyle="bold"

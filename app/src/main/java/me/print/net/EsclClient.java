@@ -10,6 +10,8 @@ import java.io.StringReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import me.print.model.PrinterInfo;
 
 /**
@@ -63,21 +65,27 @@ public class EsclClient {
     }
 
     public static byte[] scanOnce(PrinterInfo printer, ScanOptions opts) throws IOException {
+        List<byte[]> pages = scanAllPages(printer, opts);
+        if (pages.isEmpty()) throw new IOException("No pages returned by scanner");
+        return pages.get(0);
+    }
+
+    public static List<byte[]> scanAllPages(PrinterInfo printer, ScanOptions opts) throws IOException {
         try {
-            return scanOnceDirect(printer, opts, true);
+            return scanAllPagesDirect(printer, opts, true);
         } catch (java.net.ConnectException | java.net.SocketTimeoutException connErr) {
             // Saved port/scheme refused connection (e.g. :443 closed). Re-probe working eSCL endpoint once.
             ScanCapabilities caps = getCapabilities(printer);
             if (caps.available) {
                 printer.esclPort = caps.workingPort;
                 printer.esclUseTls = caps.workingTls;
-                return scanOnceDirect(printer, opts, false);
+                return scanAllPagesDirect(printer, opts, false);
             }
             throw connErr;
         }
     }
 
-    private static byte[] scanOnceDirect(PrinterInfo printer, ScanOptions opts, boolean allowUpgrade) throws IOException {
+    private static List<byte[]> scanAllPagesDirect(PrinterInfo printer, ScanOptions opts, boolean allowUpgrade) throws IOException {
         String base = printer.getEsclBaseUrl();
         int width = opts.isA4 ? 2480 : 2550;   // 1/300 inch units
         int height = opts.isA4 ? 3508 : 3300;
@@ -119,11 +127,11 @@ public class EsclClient {
             // Upgrade on the SAME port first (Epson often serves HTTPS on the same port as HTTP 426)
             printer.esclUseTls = true;
             try {
-                return scanOnceDirect(printer, opts, false);
+                return scanAllPagesDirect(printer, opts, false);
             } catch (IOException samePortErr) {
                 if (printer.esclPort != 443) {
                     printer.esclPort = 443;
-                    return scanOnceDirect(printer, opts, false);
+                    return scanAllPagesDirect(printer, opts, false);
                 }
                 throw samePortErr;
             }
@@ -145,6 +153,22 @@ public class EsclClient {
         if (!docUrl.endsWith("/")) docUrl += "/";
         docUrl += "NextDocument";
 
+        boolean isAdf = "Feeder".equalsIgnoreCase(opts.inputSource);
+        List<byte[]> pages = new ArrayList<>();
+        int maxPages = isAdf ? 50 : 1;
+
+        for (int p = 0; p < maxPages; p++) {
+            byte[] pageBytes = fetchNextDocument(docUrl, p == 0);
+            if (pageBytes == null) break; // HTTP 404 = no more pages in ADF
+            pages.add(pageBytes);
+        }
+        if (pages.isEmpty()) {
+            throw new IOException("Scanner returned no pages (check document tray/glass).");
+        }
+        return pages;
+    }
+
+    private static byte[] fetchNextDocument(String docUrl, boolean firstPage) throws IOException {
         IOException lastEx = null;
         for (int attempt = 0; attempt < 5; attempt++) {
             try {
@@ -162,6 +186,9 @@ public class EsclClient {
                     is.close();
                     get.disconnect();
                     return out.toByteArray();
+                } else if (gCode == 404 && !firstPage) {
+                    get.disconnect();
+                    return null; // End of ADF stack
                 } else if (gCode == 503) {
                     get.disconnect();
                     try { Thread.sleep(1500); } catch (InterruptedException ignored) {}

@@ -129,6 +129,113 @@ public class PrintHelper {
         return out.toByteArray();
     }
 
+    public static Bitmap renderNupSheet(java.util.List<Bitmap> photos, int nUp, int pageW, int pageH,
+                                        boolean borderless, boolean grayscale) {
+        float scale = 2.75f;
+        int outW = Math.max(100, Math.round(pageW * scale));
+        int outH = Math.max(100, Math.round(pageH * scale));
+        Bitmap sheet = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(sheet);
+        canvas.drawColor(Color.WHITE);
+
+        int cols = (nUp >= 4) ? 2 : 1;
+        int rows = (nUp >= 4) ? 2 : (nUp == 2 ? 2 : 1);
+        float margin = borderless ? 0f : (20f * scale);
+        float gap = borderless ? 0f : (10f * scale);
+        float cellW = (outW - margin * 2f - gap * (cols - 1)) / cols;
+        float cellH = (outH - margin * 2f - gap * (rows - 1)) / rows;
+
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        if (grayscale) {
+            android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+            cm.setSaturation(0f);
+            paint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+        }
+
+        int count = Math.min(photos.size(), cols * rows);
+        for (int i = 0; i < count; i++) {
+            Bitmap b = photos.get(i);
+            if (b == null) continue;
+            int r = i / cols;
+            int c = i % cols;
+            float left = margin + c * (cellW + gap);
+            float top = margin + r * (cellH + gap);
+            float s = Math.min(cellW / b.getWidth(), cellH / b.getHeight());
+            float w = b.getWidth() * s;
+            float h = b.getHeight() * s;
+            RectF dst = new RectF(
+                    left + (cellW - w) / 2f,
+                    top + (cellH - h) / 2f,
+                    left + (cellW + w) / 2f,
+                    top + (cellH + h) / 2f
+            );
+            canvas.drawBitmap(b, null, dst, paint);
+        }
+        return sheet;
+    }
+
+    public static java.util.List<Integer> parsePageRange(String spec, int totalPages) {
+        java.util.LinkedHashSet<Integer> pages = new java.util.LinkedHashSet<>();
+        if (spec == null || spec.trim().isEmpty() || "all".equalsIgnoreCase(spec.trim())) {
+            for (int i = 0; i < totalPages; i++) pages.add(i);
+            return new java.util.ArrayList<>(pages);
+        }
+        String[] parts = spec.split(",");
+        for (String part : parts) {
+            String p = part.trim();
+            if (p.isEmpty()) continue;
+            try {
+                if (p.contains("-")) {
+                    String[] bounds = p.split("-");
+                    if (bounds.length == 2) {
+                        int a = Integer.parseInt(bounds[0].trim());
+                        int b = Integer.parseInt(bounds[1].trim());
+                        if (a > b) { int t = a; a = b; b = t; }
+                        for (int k = a; k <= b; k++) {
+                            if (k >= 1 && k <= totalPages) pages.add(k - 1);
+                        }
+                    }
+                } else {
+                    int k = Integer.parseInt(p);
+                    if (k >= 1 && k <= totalPages) pages.add(k - 1);
+                }
+            } catch (Exception ignored) {}
+        }
+        if (pages.isEmpty()) {
+            for (int i = 0; i < totalPages; i++) pages.add(i);
+        }
+        return new java.util.ArrayList<>(pages);
+    }
+
+    public static byte[] mergeImagesToPdf(java.util.List<byte[]> images) throws IOException {
+        PdfDocument doc = new PdfDocument();
+        int pageNum = 1;
+        for (byte[] data : images) {
+            Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
+            if (bmp == null) continue;
+            int pw = 595, ph = 842; // A4 pts
+            if (bmp.getWidth() > bmp.getHeight()) {
+                pw = 842;
+                ph = 595;
+            }
+            PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pw, ph, pageNum++).create();
+            PdfDocument.Page page = doc.startPage(info);
+            Canvas c = page.getCanvas();
+            c.drawColor(Color.WHITE);
+            float scale = Math.min((float) pw / bmp.getWidth(), (float) ph / bmp.getHeight());
+            float w = bmp.getWidth() * scale;
+            float h = bmp.getHeight() * scale;
+            RectF dst = new RectF((pw - w) / 2f, (ph - h) / 2f, (pw + w) / 2f, (ph + h) / 2f);
+            c.drawBitmap(bmp, null, dst, new Paint(Paint.FILTER_BITMAP_FLAG));
+            doc.finishPage(page);
+            bmp.recycle();
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        doc.writeTo(out);
+        doc.close();
+        return out.toByteArray();
+    }
+
     public static int getPdfPageCount(Context ctx, byte[] pdfBytes) throws IOException {
         java.io.File tmp = java.io.File.createTempFile("ipp_cnt_", ".pdf", ctx.getCacheDir());
         try {
