@@ -48,6 +48,7 @@ public class PrintActivity extends AppCompatActivity {
     private int pdfPageCount = 1;
     private int currentPdfPage = 0;
     private int copies = 1;
+    private boolean pendingAutoPrint = false;
     private LocalPrefs.PrintSettings settings;
 
     private PrintCanvasView printCanvas;
@@ -396,6 +397,11 @@ public class PrintActivity extends AppCompatActivity {
             runSystemPrint();
             return;
         }
+        if (!PrinterWifiHelper.isWifiConnected(this)) {
+            pendingAutoPrint = true;
+            PrinterWifiHelper.showConnectToPrinterDialog(this, printer, () -> pendingAutoPrint = false);
+            return;
+        }
         List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
         if (saved.isEmpty()) {
             new MaterialAlertDialogBuilder(this)
@@ -660,6 +666,15 @@ public class PrintActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingAutoPrint && PrinterWifiHelper.isWifiConnected(this)) {
+            pendingAutoPrint = false;
+            executePrint();
+        }
     }
 
     @Override

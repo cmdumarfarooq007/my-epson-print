@@ -39,6 +39,7 @@ public class ScanActivity extends AppCompatActivity {
 
     private File lastScanFile;
     private String lastScanMime = "image/jpeg";
+    private boolean pendingAutoScan = false;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -111,6 +112,11 @@ public class ScanActivity extends AppCompatActivity {
 
     private void startScan() {
         if (printer == null) return;
+        if (!me.print.net.PrinterWifiHelper.isWifiConnected(this)) {
+            pendingAutoScan = true;
+            me.print.net.PrinterWifiHelper.showConnectToPrinterDialog(this, printer, () -> pendingAutoScan = false);
+            return;
+        }
         btnStartScan.setEnabled(false);
         scanProgressBar.setVisibility(View.VISIBLE);
         scanProgressBar.setProgress(5);
@@ -251,6 +257,15 @@ public class ScanActivity extends AppCompatActivity {
         i.putExtra("printer", printer);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivity(i);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingAutoScan && me.print.net.PrinterWifiHelper.isWifiConnected(this)) {
+            pendingAutoScan = false;
+            startScan();
+        }
     }
 
     @Override

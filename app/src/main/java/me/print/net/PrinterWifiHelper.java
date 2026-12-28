@@ -1,15 +1,21 @@
 package me.print.net;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.wifi.WifiManager;
 import android.net.wifi.WifiNetworkSpecifier;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import androidx.annotation.NonNull;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import me.print.model.PrinterInfo;
 
 /**
  * Connects and binds app traffic to a printer's Wi-Fi Direct hotspot on Android 10+.
@@ -22,6 +28,56 @@ public class PrinterWifiHelper {
     }
 
     private static ConnectivityManager.NetworkCallback activeCallback;
+
+    public static boolean isWifiConnected(Context ctx) {
+        try {
+            WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && !wm.isWifiEnabled()) return false;
+            ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static void showConnectToPrinterDialog(Activity activity, PrinterInfo printer, Runnable onCancel) {
+        String ssidText;
+        if (printer != null && printer.wifiSsid != null && !printer.wifiSsid.trim().isEmpty()) {
+            ssidText = printer.wifiSsid.trim();
+        } else if (printer != null && printer.name != null && !printer.name.trim().isEmpty()) {
+            ssidText = printer.name.trim();
+        } else {
+            ssidText = "Your printer's Wi-Fi network";
+        }
+
+        String msg = "Select the following network(SSID) from Wi-Fi setting screen and establish a connection. "
+                + "Then come back to this application. The process starts automatically.\n\n"
+                + "SSID: " + ssidText;
+
+        new MaterialAlertDialogBuilder(activity)
+                .setTitle("Connect to the printer.")
+                .setMessage(msg)
+                .setNegativeButton("CANCEL", (d, w) -> {
+                    if (onCancel != null) onCancel.run();
+                })
+                .setPositiveButton("OPEN WI-FI SETTINGS...", (d, w) -> {
+                    try {
+                        activity.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+                    } catch (Exception ignored) {}
+                })
+                .setOnCancelListener(d -> {
+                    if (onCancel != null) onCancel.run();
+                })
+                .show();
+    }
 
     public static void connect(Context ctx, String ssid, String password, Callback cb) {
         Handler main = new Handler(Looper.getMainLooper());

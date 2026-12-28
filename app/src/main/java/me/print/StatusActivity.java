@@ -22,6 +22,7 @@ import me.print.print.PrintHelper;
 
 public class StatusActivity extends AppCompatActivity {
     private PrinterInfo printer;
+    private boolean pendingAutoStatus = false;
     private TextView txtStatusModel, txtStatusState, txtStatusReasons;
     private LinearLayout layoutInkBars;
 
@@ -59,6 +60,12 @@ public class StatusActivity extends AppCompatActivity {
 
     private void loadStatus() {
         if (printer == null) return;
+        if (!me.print.net.PrinterWifiHelper.isWifiConnected(this)) {
+            pendingAutoStatus = true;
+            txtStatusState.setText("Wi-Fi not connected");
+            me.print.net.PrinterWifiHelper.showConnectToPrinterDialog(this, printer, () -> pendingAutoStatus = false);
+            return;
+        }
         txtStatusState.setText("Refreshing from " + printer.host + "...");
         executor.execute(() -> {
             PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(printer);
@@ -196,6 +203,15 @@ public class StatusActivity extends AppCompatActivity {
         if (printer == null) return;
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(printer.getWebConfigUrl()));
         startActivity(i);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingAutoStatus && me.print.net.PrinterWifiHelper.isWifiConnected(this)) {
+            pendingAutoStatus = false;
+            loadStatus();
+        }
     }
 
     @Override
