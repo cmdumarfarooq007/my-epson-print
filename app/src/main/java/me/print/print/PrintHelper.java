@@ -91,6 +91,73 @@ public class PrintHelper {
         }
     }
 
+    public static byte[] renderBitmapToJpegPlaced(Bitmap bmp, int pageW, int pageH, RectF destRect,
+                                                  boolean borderless, boolean grayscale) throws IOException {
+        // Render at ~200 DPI (scale points 1/72 in -> pixels)
+        float scale = 2.75f;
+        int outW = Math.max(100, Math.round(pageW * scale));
+        int outH = Math.max(100, Math.round(pageH * scale));
+
+        Bitmap sheet = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(sheet);
+        canvas.drawColor(Color.WHITE);
+
+        float margin = borderless ? 0f : (24f * scale);
+        RectF clip = new RectF(margin, margin, outW - margin, outH - margin);
+        RectF scaledDest = new RectF(
+                destRect.left * scale,
+                destRect.top * scale,
+                destRect.right * scale,
+                destRect.bottom * scale
+        );
+
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        if (grayscale) {
+            android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+            cm.setSaturation(0f);
+            paint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+        }
+
+        canvas.save();
+        canvas.clipRect(clip);
+        canvas.drawBitmap(bmp, null, scaledDest, paint);
+        canvas.restore();
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        sheet.compress(Bitmap.CompressFormat.JPEG, 92, out);
+        sheet.recycle();
+        return out.toByteArray();
+    }
+
+    public static byte[] renderPdfBytesToJpeg(Context ctx, byte[] pdfBytes, int pageIndex) throws IOException {
+        java.io.File tmp = java.io.File.createTempFile("ipp_pdf_", ".pdf", ctx.getCacheDir());
+        try {
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(pdfBytes);
+            }
+            ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
+            android.graphics.pdf.PdfRenderer renderer = new android.graphics.pdf.PdfRenderer(pfd);
+            int idx = Math.max(0, Math.min(pageIndex, renderer.getPageCount() - 1));
+            android.graphics.pdf.PdfRenderer.Page page = renderer.openPage(idx);
+            int w = Math.max(100, Math.round(page.getWidth() * 2.5f));
+            int h = Math.max(100, Math.round(page.getHeight() * 2.5f));
+            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            bmp.eraseColor(Color.WHITE);
+            page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+            page.close();
+            renderer.close();
+            pfd.close();
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.JPEG, 92, out);
+            bmp.recycle();
+            return out.toByteArray();
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+    }
+
     public static byte[] renderBitmapToPdfPlaced(Bitmap bmp, int pageW, int pageH, RectF destRect,
                                                  boolean borderless, boolean grayscale) throws IOException {
         PdfDocument doc = new PdfDocument();

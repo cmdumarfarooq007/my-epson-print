@@ -202,11 +202,27 @@ public class CaptureActivity extends AppCompatActivity {
                 if (printer != null) {
                     IppClient.PrintOptions opts = new IppClient.PrintOptions();
                     opts.jobName = "Document Capture";
-                    opts.documentFormat = "application/pdf";
+                    opts.documentFormat = "image/jpeg";
                     opts.colorMode = bwEnhanced ? "monochrome" : "color";
-                    IppClient.PrintResult res = IppClient.printJob(printer, pdf, opts);
+                    int[] sz = PrintHelper.getPageSizePts(PrintHelper.PAPER_A4);
+                    float margin = 24f;
+                    float availW = sz[0] - margin * 2f;
+                    float availH = sz[1] - margin * 2f;
+                    float s = Math.min(availW / displayBitmap.getWidth(), availH / displayBitmap.getHeight());
+                    float dw = displayBitmap.getWidth() * s;
+                    float dh = displayBitmap.getHeight() * s;
+                    float ox = (sz[0] - dw) / 2f;
+                    float oy = (sz[1] - dh) / 2f;
+                    android.graphics.RectF dest = new android.graphics.RectF(ox, oy, ox + dw, oy + dh);
+                    byte[] jpeg = PrintHelper.renderBitmapToJpegPlaced(displayBitmap, sz[0], sz[1], dest, false, bwEnhanced);
+                    IppClient.PrintResult res = IppClient.printJob(printer, jpeg, opts);
+                    if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED) {
+                        opts.documentFormat = "application/pdf";
+                        res = IppClient.printJob(printer, pdf, opts);
+                    }
+                    final IppClient.PrintResult finalRes = res;
                     mainHandler.post(() -> {
-                        if (res.ok) {
+                        if (finalRes.ok) {
                             txtCaptureStatus.setText("✓ Sent to " + printer.getDisplayModel());
                         } else {
                             txtCaptureStatus.setText("IPP failed, opening system print...");

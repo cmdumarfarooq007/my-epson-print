@@ -402,7 +402,6 @@ public class PrintActivity extends AppCompatActivity {
 
         IppClient.PrintOptions opts = new IppClient.PrintOptions();
         opts.jobName = isPdf ? "PDF Document" : "Photo Print";
-        opts.documentFormat = "application/pdf";
         opts.copies = copies;
         opts.media = PrintHelper.getIppMediaKeyword(paper);
         opts.colorMode = grayscale ? "monochrome" : "color";
@@ -412,16 +411,42 @@ public class PrintActivity extends AppCompatActivity {
 
         executor.execute(() -> {
             try {
-                byte[] pdfBytes = preparePdfBytes();
-                IppClient.PrintResult res = IppClient.printJob(printer, pdfBytes, opts);
+                IppClient.PrintResult res;
+                if (!isPdf) {
+                    // Epson L6390 / L6460 often reject application/pdf over IPP (0x40a),
+                    // whereas image/jpeg is universally supported.
+                    Bitmap bmp = loadedBitmap != null ? loadedBitmap : PrintHelper.decodeBitmap(this, fileUri, 3000);
+                    int[] sz = printCanvas.getPageSizePts();
+                    RectF rect = printCanvas.getPhotoRectOnPdfPage(sz[0], sz[1]);
+                    byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(bmp, sz[0], sz[1], rect, borderless, grayscale);
+                    opts.documentFormat = "image/jpeg";
+                    res = IppClient.printJob(printer, jpegBytes, opts);
+                    if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED) {
+                        byte[] pdfBytes = PrintHelper.renderBitmapToPdfPlaced(bmp, sz[0], sz[1], rect, borderless, grayscale);
+                        opts.documentFormat = "application/pdf";
+                        res = IppClient.printJob(printer, pdfBytes, opts);
+                    }
+                } else {
+                    byte[] pdfBytes = PrintHelper.readUriBytes(this, fileUri);
+                    opts.documentFormat = "application/pdf";
+                    res = IppClient.printJob(printer, pdfBytes, opts);
+                    if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED) {
+                        // Fallback: rasterize first PDF page to JPEG for Epson IPP
+                        byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, 0);
+                        opts.documentFormat = "image/jpeg";
+                        opts.sides = "one-sided";
+                        res = IppClient.printJob(printer, jpegPage, opts);
+                    }
+                }
+                final IppClient.PrintResult finalRes = res;
                 mainHandler.post(() -> {
                     btnPrint.setEnabled(true);
-                    if (res.ok) {
-                        txtPrintStatus.setText("✓ " + res.message);
+                    if (finalRes.ok) {
+                        txtPrintStatus.setText("✓ " + finalRes.message);
                         Toast.makeText(this, "Print job sent!", Toast.LENGTH_SHORT).show();
                     } else {
-                        txtPrintStatus.setText("✗ " + res.message);
-                        Toast.makeText(this, "Print failed: " + res.message, Toast.LENGTH_LONG).show();
+                        txtPrintStatus.setText("✗ " + finalRes.message);
+                        Toast.makeText(this, "Print failed: " + finalRes.message, Toast.LENGTH_LONG).show();
                     }
                 });
             } catch (Exception e) {

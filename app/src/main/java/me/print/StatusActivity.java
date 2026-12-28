@@ -155,11 +155,17 @@ public class StatusActivity extends AppCompatActivity {
                 opts.colorMode = "color";
                 opts.quality = 5;
                 IppClient.PrintResult res = IppClient.printJob(printer, pdf, opts);
+                if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED) {
+                    byte[] jpeg = PrintHelper.renderPdfBytesToJpeg(this, pdf, 0);
+                    opts.documentFormat = "image/jpeg";
+                    res = IppClient.printJob(printer, jpeg, opts);
+                }
+                final IppClient.PrintResult finalRes = res;
                 mainHandler.post(() -> {
-                    if (res.ok) {
+                    if (finalRes.ok) {
                         Toast.makeText(this, "Nozzle check sent!", Toast.LENGTH_SHORT).show();
                     } else {
-                        Toast.makeText(this, "Direct IPP failed (" + res.message + "), opening Android print dialog...", Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, "Direct IPP failed (" + finalRes.message + "), opening Android print dialog...", Toast.LENGTH_LONG).show();
                         PrintHelper.printViaAndroidManager(this, "Nozzle Check", pdf, PrintHelper.PAPER_A4, 1);
                     }
                 });

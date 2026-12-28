@@ -46,6 +46,8 @@ public class IppClient {
         public int quality = 4; // 3=draft, 4=normal, 5=high
     }
 
+    public static final int IPP_FORMAT_NOT_SUPPORTED = 0x040A;
+
     public static class PrintResult {
         public boolean ok;
         public int ippStatus;
