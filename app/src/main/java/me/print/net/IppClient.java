@@ -47,6 +47,7 @@ public class IppClient {
     }
 
     public static final int IPP_FORMAT_NOT_SUPPORTED = 0x040A;
+    public static final int IPP_SERVER_BUSY = 0x0507;
 
     public static class PrintResult {
         public boolean ok;
@@ -119,6 +120,10 @@ public class IppClient {
     }
 
     public static PrintResult printJob(PrinterInfo printer, byte[] documentBytes, PrintOptions opts) {
+        return printJobWithRetry(printer, documentBytes, opts, 0);
+    }
+
+    private static PrintResult printJobWithRetry(PrinterInfo printer, byte[] documentBytes, PrintOptions opts, int busyAttempt) {
         PrintResult result = new PrintResult();
         try {
             ByteArrayOutputStream buf = new ByteArrayOutputStream(documentBytes.length + 512);
@@ -158,6 +163,14 @@ public class IppClient {
             result.ok = parsed.statusCode < 0x0400;
             String msg = parsed.firstString("status-message", "");
 
+            // Edge case: printer temporarily busy (0x0507) — retry with gentle backoff
+            if (!result.ok && parsed.statusCode == IPP_SERVER_BUSY && busyAttempt < 4) {
+                try {
+                    Thread.sleep(2000L + (busyAttempt * 1000L));
+                } catch (InterruptedException ignored) {}
+                return printJobWithRetry(printer, documentBytes, opts, busyAttempt + 1);
+            }
+
             // Edge case: some Epson models return 0x040B (attributes-or-values-not-supported)
             // when `sides` is sent with a single-page JPEG job. Retry with minimal job attributes.
             if (!result.ok && parsed.statusCode == 0x040B && opts.sides != null && !opts.sides.isEmpty()) {
@@ -169,20 +182,33 @@ public class IppClient {
                 minimal.sides = "";
                 minimal.colorMode = opts.colorMode;
                 minimal.quality = opts.quality;
-                return printJob(printer, documentBytes, minimal);
+                return printJobWithRetry(printer, documentBytes, minimal, busyAttempt);
             }
 
             if (result.ok) {
                 result.message = msg.isEmpty() ? "Sent to " + printer.getDisplayModel() : msg;
             } else {
-                result.message = "IPP error 0x" + Integer.toHexString(parsed.statusCode)
-                        + (msg.isEmpty() ? "" : ": " + msg);
+                result.message = friendlyIppError(parsed.statusCode, msg);
             }
         } catch (Exception e) {
             result.ok = false;
             result.message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
         }
         return result;
+    }
+
+    private static String friendlyIppError(int code, String serverMsg) {
+        String label;
+        switch (code) {
+            case 0x040A: label = "Document format not supported"; break;
+            case 0x040B: label = "Print option not supported"; break;
+            case 0x0500: label = "Printer internal error"; break;
+            case 0x0502: label = "Service unavailable"; break;
+            case 0x0507: label = "Printer is busy — please wait a moment and try again"; break;
+            default: label = "IPP error"; break;
+        }
+        String hex = "0x" + Integer.toHexString(code);
+        return label + " (" + hex + ")" + (serverMsg == null || serverMsg.isEmpty() ? "" : ": " + serverMsg);
     }
 
     private static byte[] postIpp(PrinterInfo printer, byte[] payload, int connectTimeout, int readTimeout) throws IOException {
