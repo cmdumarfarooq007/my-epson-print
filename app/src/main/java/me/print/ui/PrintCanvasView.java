@@ -36,8 +36,11 @@ public class PrintCanvasView extends View {
     private final RectF paperRect = new RectF();
     private final RectF photoRect = new RectF();
     private final RectF handleRect = new RectF();
+    private final RectF visibleOutline = new RectF();
+    private final RectF shadowRect = new RectF();
 
     private final Paint paperPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint photoPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint marginPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -60,8 +63,8 @@ public class PrintCanvasView extends View {
         handleRadiusPx = 14f * d;
 
         paperPaint.setColor(Color.WHITE);
-        paperPaint.setShadowLayer(8f * d, 0f, 3f * d, Color.argb(60, 0, 0, 0));
-        setLayerType(LAYER_TYPE_SOFTWARE, null);
+        // Hardware-accelerated lightweight drop shadow (avoids slow LAYER_TYPE_SOFTWARE!)
+        shadowPaint.setColor(Color.argb(38, 0, 0, 0));
 
         marginPaint.setStyle(Paint.Style.STROKE);
         marginPaint.setColor(Color.argb(90, 120, 130, 150));
@@ -234,6 +237,9 @@ public class PrintCanvasView extends View {
         super.onDraw(canvas);
         canvas.drawColor(Color.parseColor("#DDE1E6"));
         computePaperRect();
+        float sd = 3f * getResources().getDisplayMetrics().density;
+        shadowRect.set(paperRect.left + sd * 0.4f, paperRect.top + sd, paperRect.right + sd * 0.4f, paperRect.bottom + sd);
+        canvas.drawRect(shadowRect, shadowPaint);
         canvas.drawRect(paperRect, paperPaint);
 
         if (!borderless) {
@@ -256,8 +262,8 @@ public class PrintCanvasView extends View {
         canvas.drawBitmap(bitmap, null, photoRect, photoPaint);
         canvas.restore();
 
-        // Draw selection outline and bottom-right resize handle
-        RectF visibleOutline = new RectF(
+        // Draw selection outline and bottom-right resize handle (zero per-frame alloc)
+        visibleOutline.set(
                 Math.max(paperRect.left, photoRect.left),
                 Math.max(paperRect.top, photoRect.top),
                 Math.min(paperRect.right, photoRect.right),

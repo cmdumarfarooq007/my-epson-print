@@ -43,6 +43,7 @@ public class PrintActivity extends AppCompatActivity {
     private PrinterInfo printer;
     private Bitmap loadedBitmap;
     private final List<Bitmap> photoList = new ArrayList<>();
+    private final List<Bitmap> thumbCache = new ArrayList<>();
     private final List<Uri> extraPhotoUris = new ArrayList<>();
     private int activePhotoIdx = 0;
     private int photosPerPage = 1; // 1 = separate page per photo (default!)
@@ -128,6 +129,10 @@ public class PrintActivity extends AppCompatActivity {
             }
             if (photoList.size() > 1) {
                 photoList.remove(activePhotoIdx);
+                if (activePhotoIdx < thumbCache.size()) {
+                    Bitmap t = thumbCache.remove(activePhotoIdx);
+                    if (t != null && !t.isRecycled()) t.recycle();
+                }
                 if (activePhotoIdx >= photoList.size()) activePhotoIdx = photoList.size() - 1;
                 updatePaperBadge();
                 refreshPhotoCanvas();
@@ -143,7 +148,11 @@ public class PrintActivity extends AppCompatActivity {
             Bitmap b = photoList.get(idx);
             Matrix m = new Matrix();
             m.postRotate(90);
-            photoList.set(idx, Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true));
+            Bitmap rot = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+            photoList.set(idx, rot);
+            if (idx < thumbCache.size()) {
+                thumbCache.set(idx, makeThumb(rot));
+            }
             refreshPhotoCanvas();
             renderFilmstrip();
         });
@@ -228,13 +237,22 @@ public class PrintActivity extends AppCompatActivity {
         txtPaperBadge.setText(label);
     }
 
+    private Bitmap makeThumb(Bitmap src) {
+        if (src == null) return null;
+        int target = 160;
+        float sc = Math.min((float) target / src.getWidth(), (float) target / src.getHeight());
+        int w = Math.max(1, Math.round(src.getWidth() * sc));
+        int h = Math.max(1, Math.round(src.getHeight() * sc));
+        return Bitmap.createScaledBitmap(src, w, h, true);
+    }
+
     private void addExtraPhoto(Uri uri) {
         executor.execute(() -> {
             try {
                 Bitmap b = PrintHelper.decodeBitmap(this, uri, 2000);
                 photoList.add(b);
+                thumbCache.add(makeThumb(b));
                 activePhotoIdx = photoList.size() - 1;
-                // Keep photosPerPage as user chose (default 1 = SEPARATE page per image!)
                 mainHandler.post(() -> {
                     updatePaperBadge();
                     refreshPhotoCanvas();
@@ -256,10 +274,13 @@ public class PrintActivity extends AppCompatActivity {
             final int idx = i;
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setImageBitmap(photoList.get(i));
+            Bitmap thumb = (i < thumbCache.size() && thumbCache.get(i) != null)
+                    ? thumbCache.get(i) : photoList.get(i);
+            iv.setImageBitmap(thumb);
             iv.setPadding(m / 2, m / 2, m / 2, m / 2);
             iv.setBackgroundColor(i == activePhotoIdx ? Color.parseColor("#4D79FF") : Color.parseColor("#555555"));
             iv.setOnClickListener(v -> {
+                if (activePhotoIdx == idx) return;
                 activePhotoIdx = idx;
                 refreshPhotoCanvas();
                 renderFilmstrip();
@@ -304,12 +325,17 @@ public class PrintActivity extends AppCompatActivity {
             executor.execute(() -> {
                 try {
                     photoList.clear();
+                    thumbCache.clear();
                     if (!extraPhotoUris.isEmpty()) {
                         for (Uri u : extraPhotoUris) {
-                            photoList.add(PrintHelper.decodeBitmap(this, u, 2200));
+                            Bitmap b = PrintHelper.decodeBitmap(this, u, 2200);
+                            photoList.add(b);
+                            thumbCache.add(makeThumb(b));
                         }
                     } else {
-                        photoList.add(PrintHelper.decodeBitmap(this, fileUri, 2400));
+                        Bitmap b = PrintHelper.decodeBitmap(this, fileUri, 2400);
+                        photoList.add(b);
+                        thumbCache.add(makeThumb(b));
                     }
                     activePhotoIdx = 0;
                     loadedBitmap = photoList.get(0);
@@ -750,5 +776,9 @@ public class PrintActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         executor.shutdownNow();
+        for (Bitmap t : thumbCache) {
+            if (t != null && !t.isRecycled()) t.recycle();
+        }
+        thumbCache.clear();
     }
 }
