@@ -31,20 +31,30 @@ public class EsclClient {
         public boolean hasAdf = false;
         public String makeAndModel = "";
         public int workingPort = 80;
+        public boolean workingTls = false;
         public String error = null;
     }
 
     public static ScanCapabilities getCapabilities(PrinterInfo printer) {
         ScanCapabilities caps = new ScanCapabilities();
-        int[] candidatePorts = new int[]{printer.esclPort, 80, 8080};
+        String path = normalizePath(printer.esclPath);
+        String[] candidates = new String[]{
+                (printer.esclUseTls ? "https://" : "http://") + printer.host + ":" + printer.esclPort + path + "/ScannerCapabilities",
+                "https://" + printer.host + ":443" + path + "/ScannerCapabilities",
+                "http://" + printer.host + ":80" + path + "/ScannerCapabilities",
+                "http://" + printer.host + ":8080" + path + "/ScannerCapabilities"
+        };
+        int[] ports = new int[]{printer.esclPort, 443, 80, 8080};
+        boolean[] tlsFlags = new boolean[]{printer.esclUseTls, true, false, false};
+
         String lastErr = null;
-        for (int port : candidatePorts) {
+        for (int i = 0; i < candidates.length; i++) {
             try {
-                String url = "http://" + printer.host + ":" + port + normalizePath(printer.esclPath) + "/ScannerCapabilities";
-                String xml = httpGetString(url, 4000, 5000);
+                String xml = httpGetString(candidates[i], 4000, 5000);
                 if (xml != null && !xml.isEmpty()) {
                     caps.available = true;
-                    caps.workingPort = port;
+                    caps.workingPort = ports[i];
+                    caps.workingTls = tlsFlags[i];
                     parseCapabilities(xml, caps);
                     return caps;
                 }
@@ -57,7 +67,7 @@ public class EsclClient {
     }
 
     public static byte[] scanOnce(PrinterInfo printer, ScanOptions opts) throws IOException {
-        String base = "http://" + printer.host + ":" + printer.esclPort + normalizePath(printer.esclPath);
+        String base = printer.getEsclBaseUrl();
         int width = opts.isA4 ? 2480 : 2550;   // 1/300 inch units
         int height = opts.isA4 ? 3508 : 3300;
 
@@ -78,7 +88,8 @@ public class EsclClient {
                 + "<pwg:DocumentFormat>" + opts.format + "</pwg:DocumentFormat>"
                 + "</scan:ScanSettings>";
 
-        HttpURLConnection conn = (HttpURLConnection) new URL(base + "/ScanJobs").openConnection();
+        HttpURLConnection conn = LanHttp.openConnection(base + "/ScanJobs");
+        conn.setInstanceFollowRedirects(false);
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
         conn.setConnectTimeout(6000);
@@ -93,6 +104,11 @@ public class EsclClient {
         int code = conn.getResponseCode();
         String location = conn.getHeaderField("Location");
         conn.disconnect();
+        if (code == 426 && !printer.esclUseTls) {
+            printer.esclUseTls = true;
+            if (printer.esclPort == 80) printer.esclPort = 443;
+            return scanOnce(printer, opts);
+        }
         if (code != 201 && code != 200) {
             throw new IOException("Scanner returned HTTP " + code + " starting scan job");
         }
@@ -100,16 +116,17 @@ public class EsclClient {
             throw new IOException("Scanner did not return job Location header");
         }
 
+        String scheme = printer.esclUseTls ? "https://" : "http://";
         String docUrl = location.startsWith("http")
                 ? location
-                : ("http://" + printer.host + ":" + printer.esclPort + (location.startsWith("/") ? location : "/" + location));
+                : (scheme + printer.host + ":" + printer.esclPort + (location.startsWith("/") ? location : "/" + location));
         if (!docUrl.endsWith("/")) docUrl += "/";
         docUrl += "NextDocument";
 
         IOException lastEx = null;
         for (int attempt = 0; attempt < 5; attempt++) {
             try {
-                HttpURLConnection get = (HttpURLConnection) new URL(docUrl).openConnection();
+                HttpURLConnection get = LanHttp.openConnection(docUrl);
                 get.setRequestMethod("GET");
                 get.setConnectTimeout(6000);
                 get.setReadTimeout(60000);
@@ -146,11 +163,15 @@ public class EsclClient {
     }
 
     private static String httpGetString(String urlStr, int connectTimeout, int readTimeout) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        HttpURLConnection conn = LanHttp.openConnection(urlStr);
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(connectTimeout);
         conn.setReadTimeout(readTimeout);
         int code = conn.getResponseCode();
+        if (code == 426 && urlStr.startsWith("http://")) {
+            conn.disconnect();
+            return httpGetString("https://" + urlStr.substring("http://".length()), connectTimeout, readTimeout);
+        }
         if (code != 200) {
             conn.disconnect();
             throw new IOException("HTTP " + code);

@@ -50,8 +50,10 @@ public class PrinterDiscovery {
             }
         } catch (Exception ignored) {}
 
-        startServiceDiscovery("_ipp._tcp.", false, cb);
-        startServiceDiscovery("_uscan._tcp.", true, cb);
+        startServiceDiscovery("_ipp._tcp.", false, false, cb);
+        startServiceDiscovery("_ipps._tcp.", false, true, cb);
+        startServiceDiscovery("_uscan._tcp.", true, false, cb);
+        startServiceDiscovery("_uscans._tcp.", true, true, cb);
 
         mainHandler.postDelayed(() -> {
             List<PrinterInfo> snapshot;
@@ -77,7 +79,7 @@ public class PrinterDiscovery {
         }
     }
 
-    private void startServiceDiscovery(String serviceType, boolean isScan, Callback cb) {
+    private void startServiceDiscovery(String serviceType, boolean isScan, boolean useTls, Callback cb) {
         NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
             @Override public void onDiscoveryStarted(String regType) {}
             @Override public void onServiceFound(NsdServiceInfo service) {
@@ -108,13 +110,19 @@ public class PrinterDiscovery {
                                 }
                                 if (isScan) {
                                     p.supportsScan = true;
-                                    p.esclPort = info.getPort() > 0 ? info.getPort() : 80;
+                                    if (useTls || !p.esclUseTls) {
+                                        p.esclUseTls = useTls;
+                                        p.esclPort = info.getPort() > 0 ? info.getPort() : (useTls ? 443 : 80);
+                                    }
                                     if (rs != null && !rs.isEmpty()) {
                                         p.esclPath = rs.startsWith("/") ? rs : "/" + rs;
                                     }
                                 } else {
                                     p.supportsPrint = true;
-                                    p.ippPort = info.getPort() > 0 ? info.getPort() : 631;
+                                    if (useTls || !p.ippUseTls) {
+                                        p.ippUseTls = useTls;
+                                        p.ippPort = info.getPort() > 0 ? info.getPort() : 631;
+                                    }
                                     if (rp != null && !rp.isEmpty()) {
                                         p.ippPath = rp.startsWith("/") ? rp : "/" + rp;
                                     }

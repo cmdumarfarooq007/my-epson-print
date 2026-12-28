@@ -11,6 +11,8 @@ public class PrinterInfo implements Serializable {
     public String ippPath = "/ipp/print";
     public int esclPort = 80;
     public String esclPath = "/eSCL";
+    public boolean ippUseTls = false;
+    public boolean esclUseTls = false;
     public boolean supportsScan = false;
     public boolean supportsPrint = true;
     public boolean isSaved = false;
@@ -24,18 +26,21 @@ public class PrinterInfo implements Serializable {
 
     public String getIppHttpUrl() {
         String p = ippPath.startsWith("/") ? ippPath : "/" + ippPath;
-        return "http://" + host + ":" + ippPort + p;
+        String scheme = ippUseTls ? "https" : "http";
+        return scheme + "://" + host + ":" + ippPort + p;
     }
 
     public String getIppUri() {
         String p = ippPath.startsWith("/") ? ippPath : "/" + ippPath;
-        return "ipp://" + host + ":" + ippPort + p;
+        String scheme = ippUseTls ? "ipps" : "ipp";
+        return scheme + "://" + host + ":" + ippPort + p;
     }
 
     public String getEsclBaseUrl() {
         String p = esclPath.startsWith("/") ? esclPath : "/" + esclPath;
         if (p.endsWith("/")) p = p.substring(0, p.length() - 1);
-        return "http://" + host + ":" + esclPort + p;
+        String scheme = esclUseTls ? "https" : "http";
+        return scheme + "://" + host + ":" + esclPort + p;
     }
 
     public String getWebConfigUrl() {

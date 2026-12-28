@@ -94,6 +94,7 @@ public class ScanActivity extends AppCompatActivity {
                 if (isFinishing()) return;
                 if (caps.available) {
                     printer.esclPort = caps.workingPort;
+                    printer.esclUseTls = caps.workingTls;
                     LocalPrefs.savePrinter(this, printer);
                     String model = caps.makeAndModel.isEmpty() ? printer.getDisplayModel() : caps.makeAndModel;
                     txtScannerCap.setText("Ready: " + model

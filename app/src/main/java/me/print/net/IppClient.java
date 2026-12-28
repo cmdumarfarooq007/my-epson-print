@@ -169,7 +169,12 @@ public class IppClient {
     }
 
     private static byte[] postIpp(String urlStr, byte[] payload, int connectTimeout, int readTimeout) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        return postIppWithUpgrade(urlStr, payload, connectTimeout, readTimeout, true);
+    }
+
+    private static byte[] postIppWithUpgrade(String urlStr, byte[] payload, int connectTimeout, int readTimeout, boolean allowUpgrade) throws IOException {
+        HttpURLConnection conn = LanHttp.openConnection(urlStr);
+        conn.setInstanceFollowRedirects(false);
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
         conn.setConnectTimeout(connectTimeout);
@@ -181,6 +186,29 @@ public class IppClient {
             os.flush();
         }
         int code = conn.getResponseCode();
+        // Epson L6390 / L6460 return HTTP 426 Upgrade Required when plain HTTP is used on port 631
+        if (allowUpgrade && code == 426 && urlStr.startsWith("http://")) {
+            conn.disconnect();
+            String httpsUrl = "https://" + urlStr.substring("http://".length());
+            try {
+                return postIppWithUpgrade(httpsUrl, payload, connectTimeout, readTimeout, false);
+            } catch (IOException tlsOnSamePort) {
+                // Some Epson firmware exposes IPPS on port 443 instead of 631
+                URL u = new URL(httpsUrl);
+                if (u.getPort() != 443) {
+                    String altUrl = "https://" + u.getHost() + ":443" + u.getFile();
+                    return postIppWithUpgrade(altUrl, payload, connectTimeout, readTimeout, false);
+                }
+                throw tlsOnSamePort;
+            }
+        }
+        if (allowUpgrade && (code == 301 || code == 302 || code == 307 || code == 308)) {
+            String loc = conn.getHeaderField("Location");
+            conn.disconnect();
+            if (loc != null && !loc.isEmpty()) {
+                return postIppWithUpgrade(loc, payload, connectTimeout, readTimeout, false);
+            }
+        }
         InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
         if (is == null) throw new IOException("HTTP " + code + " from printer");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
