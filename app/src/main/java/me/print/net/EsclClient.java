@@ -47,25 +47,31 @@ public class EsclClient {
 
     public static ScanCapabilities getCapabilities(PrinterInfo printer) {
         ScanCapabilities caps = new ScanCapabilities();
-        String path = normalizePath(printer.esclPath);
+        String savedPath = normalizePath(printer.esclPath);
+        String[] paths = "/eSCL".equalsIgnoreCase(savedPath)
+                ? new String[]{"/eSCL"}
+                : new String[]{savedPath, "/eSCL"};
         int[] ports = new int[]{printer.esclPort, 80, 443, 443, 80, 8080, 8080};
         boolean[] tlsFlags = new boolean[]{printer.esclUseTls, false, true, false, true, false, true};
 
         String lastErr = null;
-        for (int i = 0; i < ports.length; i++) {
-            String scheme = tlsFlags[i] ? "https" : "http";
-            String url = scheme + "://" + printer.host + ":" + ports[i] + path + "/ScannerCapabilities";
-            try {
-                HttpResult res = httpGetWithUpgrade(url, 3500, 4500);
-                if (res.body != null && !res.body.isEmpty()) {
-                    caps.available = true;
-                    caps.workingPort = res.finalPort > 0 ? res.finalPort : ports[i];
-                    caps.workingTls = res.finalTls;
-                    parseCapabilities(res.body, caps);
-                    return caps;
+        for (String path : paths) {
+            for (int i = 0; i < ports.length; i++) {
+                String scheme = tlsFlags[i] ? "https" : "http";
+                String url = scheme + "://" + printer.host + ":" + ports[i] + path + "/ScannerCapabilities";
+                try {
+                    HttpResult res = httpGetWithUpgrade(url, 3500, 4500);
+                    if (res.body != null && !res.body.isEmpty()) {
+                        caps.available = true;
+                        caps.workingPort = res.finalPort > 0 ? res.finalPort : ports[i];
+                        caps.workingTls = res.finalTls;
+                        printer.esclPath = path;
+                        parseCapabilities(res.body, caps);
+                        return caps;
+                    }
+                } catch (Exception e) {
+                    lastErr = e.getMessage();
                 }
-            } catch (Exception e) {
-                lastErr = e.getMessage();
             }
         }
         caps.error = lastErr != null ? lastErr : "eSCL scanner not reachable";
@@ -85,15 +91,20 @@ public class EsclClient {
     public static List<byte[]> scanAllPages(PrinterInfo printer, ScanOptions opts, ScanProgress progress) throws IOException {
         try {
             return scanAllPagesDirect(printer, opts, true, progress);
-        } catch (java.net.ConnectException | java.net.SocketTimeoutException connErr) {
-            if (progress != null) progress.onProgress(10, "Finding scanner port...");
+        } catch (IOException err) {
+            String msg = err.getMessage() == null ? "" : err.getMessage();
+            boolean shouldReprobe = (err instanceof java.net.ConnectException)
+                    || (err instanceof java.net.SocketTimeoutException)
+                    || msg.contains("HTTP 404");
+            if (!shouldReprobe) throw err;
+            if (progress != null) progress.onProgress(10, "Finding scanner endpoint...");
             ScanCapabilities caps = getCapabilities(printer);
             if (caps.available) {
                 printer.esclPort = caps.workingPort;
                 printer.esclUseTls = caps.workingTls;
                 return scanAllPagesDirect(printer, opts, false, progress);
             }
-            throw connErr;
+            throw err;
         }
     }
 
@@ -164,7 +175,7 @@ public class EsclClient {
             throw new IOException("Scanner is busy or ADF document feeder is empty (HTTP 409).");
         }
         if (code != 201 && code != 200) {
-            throw new IOException("Scanner returned HTTP " + code + " starting scan job");
+            throw new IOException("Scanner returned HTTP " + code + " at " + base + "/ScanJobs");
         }
         if (location == null || location.isEmpty()) {
             throw new IOException("Scanner did not return job Location header");
@@ -249,12 +260,17 @@ public class EsclClient {
                     return out.toByteArray();
                 } else if (gCode == 404 && !firstPage) {
                     return null;
+                } else if (gCode == 404 && firstPage && attempt < 2) {
+                    // Brief grace retry in case printer hasn't published NextDocument yet after 201
+                    if (progress != null) progress.onProgress(28, "Waiting for scanner...");
+                    try { Thread.sleep(1000); } catch (InterruptedException ignored) {}
+                    continue;
                 } else if (gCode == 503) {
                     if (progress != null) progress.onProgress(25, "Scanner warming up...");
                     try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
                     continue;
                 } else {
-                    throw new IOException("Scanner returned HTTP " + gCode + " downloading document");
+                    throw new IOException("Scanner returned HTTP " + gCode + " at " + docUrl);
                 }
             } catch (IOException e) {
                 lastEx = e;
