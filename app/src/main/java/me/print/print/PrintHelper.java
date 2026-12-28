@@ -129,6 +129,24 @@ public class PrintHelper {
         return out.toByteArray();
     }
 
+    public static int getPdfPageCount(Context ctx, byte[] pdfBytes) throws IOException {
+        java.io.File tmp = java.io.File.createTempFile("ipp_cnt_", ".pdf", ctx.getCacheDir());
+        try {
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(pdfBytes);
+            }
+            ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
+            android.graphics.pdf.PdfRenderer renderer = new android.graphics.pdf.PdfRenderer(pfd);
+            int count = renderer.getPageCount();
+            renderer.close();
+            pfd.close();
+            return count;
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+    }
+
     public static byte[] renderPdfBytesToJpeg(Context ctx, byte[] pdfBytes, int pageIndex) throws IOException {
         java.io.File tmp = java.io.File.createTempFile("ipp_pdf_", ".pdf", ctx.getCacheDir());
         try {

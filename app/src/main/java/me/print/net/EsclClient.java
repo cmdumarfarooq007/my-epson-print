@@ -109,6 +109,9 @@ public class EsclClient {
             if (printer.esclPort == 80) printer.esclPort = 443;
             return scanOnce(printer, opts);
         }
+        if (code == 409) {
+            throw new IOException("Scanner is busy or ADF document feeder is empty (HTTP 409).");
+        }
         if (code != 201 && code != 200) {
             throw new IOException("Scanner returned HTTP " + code + " starting scan job");
         }
@@ -129,7 +132,7 @@ public class EsclClient {
                 HttpURLConnection get = LanHttp.openConnection(docUrl);
                 get.setRequestMethod("GET");
                 get.setConnectTimeout(6000);
-                get.setReadTimeout(60000);
+                get.setReadTimeout(120000);
                 int gCode = get.getResponseCode();
                 if (gCode == 200) {
                     InputStream is = get.getInputStream();

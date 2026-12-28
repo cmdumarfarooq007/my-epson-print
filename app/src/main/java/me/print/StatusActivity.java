@@ -72,7 +72,9 @@ public class StatusActivity extends AppCompatActivity {
                 }
                 txtStatusModel.setText(st.model);
                 txtStatusState.setText(st.stateText);
-                txtStatusState.setTextColor(Color.parseColor(st.stateCode == 5 ? "#C5221F" : "#1E8E3E"));
+                int stateColor = st.stateCode == 5 ? Color.parseColor("#C5221F")
+                        : (st.stateCode == 4 ? Color.parseColor("#003399") : Color.parseColor("#1E8E3E"));
+                txtStatusState.setTextColor(stateColor);
 
                 if (!st.stateReasons.isEmpty()) {
                     txtStatusReasons.setText("Details: " + String.join(", ", st.stateReasons));
@@ -115,7 +117,19 @@ public class StatusActivity extends AppCompatActivity {
         header.addView(name);
 
         TextView pct = new TextView(this);
-        pct.setText(ink.level >= 0 ? (ink.level + "%") : "Unknown");
+        String pctText;
+        int barVal;
+        if (ink.level >= 0) {
+            pctText = ink.level + "%";
+            barVal = Math.min(100, ink.level);
+        } else if (ink.level == -3) {
+            pctText = "OK (Remaining)";
+            barVal = 100;
+        } else {
+            pctText = "Unknown";
+            barVal = 0;
+        }
+        pct.setText(pctText);
         pct.setTextColor(Color.parseColor("#5F6B7A"));
         pct.setTextSize(13f);
         header.addView(pct);
@@ -123,7 +137,7 @@ public class StatusActivity extends AppCompatActivity {
 
         ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         pb.setMax(100);
-        pb.setProgress(Math.max(0, Math.min(100, ink.level)));
+        pb.setProgress(barVal);
         int color;
         try {
             color = Color.parseColor(ink.colorHex);

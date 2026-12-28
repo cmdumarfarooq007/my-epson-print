@@ -431,11 +431,19 @@ public class PrintActivity extends AppCompatActivity {
                     opts.documentFormat = "application/pdf";
                     res = IppClient.printJob(printer, pdfBytes, opts);
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED) {
-                        // Fallback: rasterize first PDF page to JPEG for Epson IPP
-                        byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, 0);
+                        // Fallback: rasterize ALL PDF pages to JPEG for Epson IPP
+                        int pageCount = Math.max(1, PrintHelper.getPdfPageCount(this, pdfBytes));
                         opts.documentFormat = "image/jpeg";
                         opts.sides = "one-sided";
-                        res = IppClient.printJob(printer, jpegPage, opts);
+                        for (int p = 0; p < pageCount; p++) {
+                            final int cur = p + 1;
+                            mainHandler.post(() ->
+                                    txtPrintStatus.setText("Sending PDF page " + cur + " of " + pageCount + "..."));
+                            byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, p);
+                            opts.jobName = "PDF Page " + cur + "/" + pageCount;
+                            res = IppClient.printJob(printer, jpegPage, opts);
+                            if (!res.ok) break;
+                        }
                     }
                 }
                 final IppClient.PrintResult finalRes = res;
@@ -446,7 +454,15 @@ public class PrintActivity extends AppCompatActivity {
                         Toast.makeText(this, "Print job sent!", Toast.LENGTH_SHORT).show();
                     } else {
                         txtPrintStatus.setText("✗ " + finalRes.message);
-                        Toast.makeText(this, "Print failed: " + finalRes.message, Toast.LENGTH_LONG).show();
+                        new MaterialAlertDialogBuilder(this)
+                                .setTitle("Direct Wi-Fi Print Failed")
+                                .setMessage(finalRes.message + "\n\nWould you like to print using Android's Print Service instead?")
+                                .setPositiveButton("Use System Print", (d, w) -> {
+                                    useSystemPrint = true;
+                                    executePrint();
+                                })
+                                .setNegativeButton("Close", null)
+                                .show();
                     }
                 });
             } catch (Exception e) {

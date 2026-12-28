@@ -157,6 +157,21 @@ public class IppClient {
             result.ippStatus = parsed.statusCode;
             result.ok = parsed.statusCode < 0x0400;
             String msg = parsed.firstString("status-message", "");
+
+            // Edge case: some Epson models return 0x040B (attributes-or-values-not-supported)
+            // when `sides` is sent with a single-page JPEG job. Retry with minimal job attributes.
+            if (!result.ok && parsed.statusCode == 0x040B && opts.sides != null && !opts.sides.isEmpty()) {
+                PrintOptions minimal = new PrintOptions();
+                minimal.jobName = opts.jobName;
+                minimal.documentFormat = opts.documentFormat;
+                minimal.copies = opts.copies;
+                minimal.media = opts.media;
+                minimal.sides = "";
+                minimal.colorMode = opts.colorMode;
+                minimal.quality = opts.quality;
+                return printJob(printer, documentBytes, minimal);
+            }
+
             if (result.ok) {
                 result.message = msg.isEmpty() ? "Sent to " + printer.getDisplayModel() : msg;
             } else {

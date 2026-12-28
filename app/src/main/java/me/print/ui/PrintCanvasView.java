@@ -219,11 +219,13 @@ public class PrintCanvasView extends View {
         float cx = paperRect.left + centerXNorm * pw;
         float cy = paperRect.top + centerYNorm * ph;
         photoRect.set(cx - drawW / 2f, cy - drawH / 2f, cx + drawW / 2f, cy + drawH / 2f);
+        float hx = Math.min(paperRect.right, Math.max(paperRect.left, photoRect.right));
+        float hy = Math.min(paperRect.bottom, Math.max(paperRect.top, photoRect.bottom));
         handleRect.set(
-                photoRect.right - handleRadiusPx * 1.4f,
-                photoRect.bottom - handleRadiusPx * 1.4f,
-                photoRect.right + handleRadiusPx * 1.4f,
-                photoRect.bottom + handleRadiusPx * 1.4f
+                hx - handleRadiusPx * 1.4f,
+                hy - handleRadiusPx * 1.4f,
+                hx + handleRadiusPx * 1.4f,
+                hy + handleRadiusPx * 1.4f
         );
     }
 
@@ -306,9 +308,18 @@ public class PrintCanvasView extends View {
                 lastTouchX = x;
                 lastTouchY = y;
 
-                if (draggingResize && paperRect.width() > 0) {
-                    float newW = (photoRect.width() + dx * 2f) / paperRect.width();
-                    widthFrac = Math.max(0.15f, Math.min(1.5f, newW));
+                if (draggingResize && paperRect.width() > 0 && bitmap != null) {
+                    // Use radial/diagonal scaling so vertical and horizontal drags both feel natural
+                    float cx = paperRect.left + centerXNorm * paperRect.width();
+                    float cy = paperRect.top + centerYNorm * paperRect.height();
+                    float prevDist = (float) Math.hypot(lastTouchX - dx - cx, lastTouchY - dy - cy);
+                    float currDist = (float) Math.hypot(x - cx, y - cy);
+                    if (prevDist > 10f) {
+                        widthFrac *= (currDist / prevDist);
+                    } else {
+                        widthFrac = (photoRect.width() + dx * 2f) / paperRect.width();
+                    }
+                    widthFrac = Math.max(0.15f, Math.min(1.5f, widthFrac));
                     invalidate();
                 } else if (draggingMove && paperRect.width() > 0 && paperRect.height() > 0) {
                     centerXNorm += dx / paperRect.width();
