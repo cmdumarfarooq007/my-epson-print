@@ -40,9 +40,40 @@ public class EsclClient {
         public boolean hasPlaten = true;
         public boolean hasAdf = false;
         public String makeAndModel = "";
+        public String version = "";
+        public int maxWidth = 0;
+        public int maxHeight = 0;
         public int workingPort = 80;
         public boolean workingTls = false;
         public String error = null;
+    }
+
+    private static String buildScanXml(String version, boolean includeRegions, boolean includeIntent,
+                                       int width, int height, String source, String colorMode,
+                                       int dpi, String format) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+                .append("<scan:ScanSettings xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\" ")
+                .append("xmlns:scan=\"http://schemas.hp.com/imaging/escl/2011/05/03\">")
+                .append("<pwg:Version>").append(version).append("</pwg:Version>");
+        if (includeIntent) {
+            sb.append("<scan:Intent>").append("application/pdf".equals(format) ? "Document" : "Photo").append("</scan:Intent>");
+        }
+        if (includeRegions) {
+            sb.append("<pwg:ScanRegions><pwg:ScanRegion>")
+                    .append("<pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>")
+                    .append("<pwg:XOffset>0</pwg:XOffset><pwg:YOffset>0</pwg:YOffset>")
+                    .append("<pwg:Width>").append(width).append("</pwg:Width>")
+                    .append("<pwg:Height>").append(height).append("</pwg:Height>")
+                    .append("</pwg:ScanRegion></pwg:ScanRegions>");
+        }
+        sb.append("<scan:InputSource>").append(source).append("</scan:InputSource>")
+                .append("<scan:ColorMode>").append(colorMode).append("</scan:ColorMode>")
+                .append("<scan:XResolution>").append(dpi).append("</scan:XResolution>")
+                .append("<scan:YResolution>").append(dpi).append("</scan:YResolution>")
+                .append("<pwg:DocumentFormat>").append(format).append("</pwg:DocumentFormat>")
+                .append("</scan:ScanSettings>");
+        return sb.toString();
     }
 
     public static ScanCapabilities getCapabilities(PrinterInfo printer) {
@@ -112,46 +143,47 @@ public class EsclClient {
                                                    boolean allowUpgrade, ScanProgress progress) throws IOException {
         if (progress != null) progress.onProgress(15, "Starting scan job...");
         String base = printer.getEsclBaseUrl();
+
+        // Read scanner capabilities first so we never exceed MaxWidth/MaxHeight or send unsupported version
+        ScanCapabilities caps = getCapabilities(printer);
+        if (caps.available) {
+            printer.esclPort = caps.workingPort;
+            printer.esclUseTls = caps.workingTls;
+            base = printer.getEsclBaseUrl();
+        }
         int width = opts.isA4 ? 2480 : 2550;
         int height = opts.isA4 ? 3507 : 3300;
+        if (caps.maxWidth > 0) width = Math.min(width, caps.maxWidth);
+        if (caps.maxHeight > 0) height = Math.min(height, caps.maxHeight);
+        String ver = (caps.version != null && !caps.version.isEmpty()) ? caps.version : "2.63";
 
-        String fullXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-                + "<scan:ScanSettings xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\" "
-                + "xmlns:scan=\"http://schemas.hp.com/imaging/escl/2011/05/03\">"
-                + "<pwg:Version>2.0</pwg:Version>"
-                + "<pwg:ScanRegions><pwg:ScanRegion>"
-                + "<pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>"
-                + "<pwg:XOffset>0</pwg:XOffset><pwg:YOffset>0</pwg:YOffset>"
-                + "<pwg:Width>" + width + "</pwg:Width><pwg:Height>" + height + "</pwg:Height>"
-                + "</pwg:ScanRegion></pwg:ScanRegions>"
-                + "<scan:InputSource>" + opts.inputSource + "</scan:InputSource>"
-                + "<scan:ColorMode>" + opts.colorMode + "</scan:ColorMode>"
-                + "<scan:XResolution>" + opts.resolutionDpi + "</scan:XResolution>"
-                + "<scan:YResolution>" + opts.resolutionDpi + "</scan:YResolution>"
-                + "<pwg:DocumentFormat>" + opts.format + "</pwg:DocumentFormat>"
-                + "</scan:ScanSettings>";
+        // Build progressively simpler eSCL payloads so Epson L6390/L6460 firmware accepts at least one
+        String[] payloads = new String[]{
+                // 1. Standard eSCL with advertised version + ScanRegions + Intent
+                buildScanXml(ver, true, true, width, height, opts.inputSource, opts.colorMode, opts.resolutionDpi, opts.format),
+                // 2. eSCL 2.0 with ScanRegions, NO Intent
+                buildScanXml("2.0", true, false, width, height, opts.inputSource, opts.colorMode, opts.resolutionDpi, opts.format),
+                // 3. eSCL 2.0 minimal, NO ScanRegions, requested format
+                buildScanXml("2.0", false, false, width, height, opts.inputSource, opts.colorMode, opts.resolutionDpi, opts.format),
+                // 4. Baseline safe: eSCL 2.63, RGB24, 300 DPI, image/jpeg
+                buildScanXml("2.63", true, false, width, height, opts.inputSource, "RGB24", 300, "image/jpeg"),
+                // 5. Ultra-minimal: eSCL 2.0, RGB24, 150 DPI, image/jpeg (no regions)
+                buildScanXml("2.0", false, false, width, height, opts.inputSource, "RGB24", 150, "image/jpeg")
+        };
 
-        PostResult pr = postScanJob(base + "/ScanJobs", fullXml);
-        int code = pr.code;
-        String location = pr.location;
-
-        // If HTTP 409, try clearing any orphaned job from /ScannerStatus and retrying with minimal XML
-        if (code == 409) {
-            if (progress != null) progress.onProgress(18, "Clearing previous scan session...");
-            clearStaleJobs(printer, base);
-            String minimalXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-                    + "<scan:ScanSettings xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\" "
-                    + "xmlns:scan=\"http://schemas.hp.com/imaging/escl/2011/05/03\">"
-                    + "<pwg:Version>2.0</pwg:Version>"
-                    + "<scan:InputSource>" + opts.inputSource + "</scan:InputSource>"
-                    + "<scan:ColorMode>" + opts.colorMode + "</scan:ColorMode>"
-                    + "<scan:XResolution>" + opts.resolutionDpi + "</scan:XResolution>"
-                    + "<scan:YResolution>" + opts.resolutionDpi + "</scan:YResolution>"
-                    + "<pwg:DocumentFormat>" + opts.format + "</pwg:DocumentFormat>"
-                    + "</scan:ScanSettings>";
-            pr = postScanJob(base + "/ScanJobs", minimalXml);
+        PostResult pr = null;
+        int code = 0;
+        String location = null;
+        for (int attempt = 0; attempt < payloads.length; attempt++) {
+            if (attempt == 1) {
+                if (progress != null) progress.onProgress(18, "Clearing stale scan session...");
+                clearStaleJobs(printer, base);
+            }
+            pr = postScanJob(base + "/ScanJobs", payloads[attempt]);
             code = pr.code;
             location = pr.location;
+            if (code == 201 || code == 200 || code == 426) break;
+            if (code != 409) break;
         }
 
         if (allowUpgrade && code == 426 && !printer.esclUseTls) {
@@ -167,9 +199,11 @@ public class EsclClient {
             }
         }
         if (code == 409) {
+            String scannerState = readScannerState(base);
             String detail = pr.body == null ? "" : pr.body.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
             if (detail.length() > 140) detail = detail.substring(0, 140);
-            throw new IOException("Scanner returned HTTP 409 (Conflict — busy, unsupported scan option, or ADF empty)"
+            throw new IOException("Scanner returned HTTP 409 (State: " + scannerState
+                    + ", url: " + base + "/ScanJobs)"
                     + (detail.isEmpty() ? "" : ": " + detail));
         }
         if (code != 201 && code != 200) {
@@ -256,6 +290,17 @@ public class EsclClient {
             if (os != null) { try { os.close(); } catch (Exception ignored) {} }
             if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
         }
+    }
+
+    private static String readScannerState(String base) {
+        try {
+            HttpResult st = httpGetWithUpgrade(base + "/ScannerStatus", 3000, 4000);
+            if (st.body == null) return "Unknown";
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("<[^>]*State>([^<]+)</[^>]*State>").matcher(st.body);
+            if (m.find()) return m.group(1).trim();
+        } catch (Exception ignored) {}
+        return "Unknown";
     }
 
     private static void clearStaleJobs(PrinterInfo printer, String base) {
@@ -420,9 +465,20 @@ public class EsclClient {
                     currentTag = p.getName();
                     if ("Platen".equalsIgnoreCase(currentTag)) caps.hasPlaten = true;
                     if ("Adf".equalsIgnoreCase(currentTag)) caps.hasAdf = true;
-                } else if (ev == XmlPullParser.TEXT && "MakeAndModel".equalsIgnoreCase(currentTag)) {
+                } else if (ev == XmlPullParser.TEXT) {
                     String txt = p.getText();
-                    if (txt != null && !txt.trim().isEmpty()) caps.makeAndModel = txt.trim();
+                    if (txt != null && !txt.trim().isEmpty()) {
+                        String val = txt.trim();
+                        if ("MakeAndModel".equalsIgnoreCase(currentTag)) {
+                            caps.makeAndModel = val;
+                        } else if ("Version".equalsIgnoreCase(currentTag) && caps.version.isEmpty()) {
+                            caps.version = val;
+                        } else if ("MaxWidth".equalsIgnoreCase(currentTag)) {
+                            try { int w = Integer.parseInt(val); if (caps.maxWidth == 0 || w > caps.maxWidth) caps.maxWidth = w; } catch (Exception ignored) {}
+                        } else if ("MaxHeight".equalsIgnoreCase(currentTag)) {
+                            try { int h = Integer.parseInt(val); if (caps.maxHeight == 0 || h > caps.maxHeight) caps.maxHeight = h; } catch (Exception ignored) {}
+                        }
+                    }
                 } else if (ev == XmlPullParser.END_TAG) {
                     currentTag = "";
                 }

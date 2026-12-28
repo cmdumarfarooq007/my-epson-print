@@ -142,10 +142,14 @@ public class ScanActivity extends AppCompatActivity {
                         }));
                 LocalPrefs.updatePrinterMetadata(this, printer);
 
-                boolean saveAsPdf = asPdf || pages.size() > 1;
-                byte[] outputBytes = (pages.size() > 1 && !asPdf)
+                byte[] firstPage = pages.get(0);
+                boolean firstIsPdf = firstPage.length >= 4
+                        && firstPage[0] == 0x25 && firstPage[1] == 0x50
+                        && firstPage[2] == 0x44 && firstPage[3] == 0x46;
+                boolean saveAsPdf = asPdf || pages.size() > 1 || firstIsPdf;
+                byte[] outputBytes = (saveAsPdf && !firstIsPdf)
                         ? PrintHelper.mergeImagesToPdf(pages)
-                        : pages.get(0);
+                        : firstPage;
 
                 lastScanMime = saveAsPdf ? "application/pdf" : "image/jpeg";
                 File dir = new File(getCacheDir(), "scans");
@@ -201,7 +205,11 @@ public class ScanActivity extends AppCompatActivity {
                 mainHandler.post(() -> {
                     btnStartScan.setEnabled(true);
                     layoutScanProgress.setVisibility(View.GONE);
-                    Toast.makeText(this, "Scan failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                            .setTitle("Scan Failed")
+                            .setMessage(e.getMessage() != null ? e.getMessage() : "Unknown scan error")
+                            .setPositiveButton("OK", null)
+                            .show();
                 });
             }
         });
