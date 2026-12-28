@@ -2,45 +2,64 @@ package me.print;
 
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.RectF;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.view.Gravity;
 import android.view.View;
-import android.widget.ArrayAdapter;
-import android.widget.CheckBox;
 import android.widget.ImageView;
-import android.widget.Spinner;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import me.print.model.PrinterInfo;
 import me.print.net.IppClient;
 import me.print.net.LocalPrefs;
 import me.print.print.PrintHelper;
+import me.print.ui.PrintCanvasView;
 
 public class PrintActivity extends AppCompatActivity {
     private Uri fileUri;
     private boolean isPdf = false;
     private PrinterInfo printer;
-    private int copies = 1;
     private Bitmap loadedBitmap;
-    private int photoRotationDeg = 0;
 
-    private ImageView imgPreview;
-    private TextView txtPdfPreviewLabel, txtCopies, txtPrintStatus;
-    private Spinner spPaper, spColor, spDuplex, spQuality;
-    private CheckBox chkBorderless, chkCropFill;
-    private MaterialButton btnPrintDirect, btnPrintSystem, btnRotatePhoto;
+    // Print Settings state (mirrors Epson iPrint Print Settings)
+    private int copies = 1;
+    private int paper = PrintHelper.PAPER_A4;
+    private boolean borderless = false;
+    private boolean grayscale = false;
+    private int duplexIdx = 0; // 0=Off, 1=Long edge, 2=Short edge
+    private int qualityIdx = 1; // 0=Draft, 1=Standard, 2=High
+    private boolean useSystemPrint = false;
+    private boolean fillMode = false;
+    private androidx.appcompat.app.AlertDialog settingsDialog;
+
+    private PrintCanvasView printCanvas;
+    private ImageView imgPdfPreview;
+    private TextView txtPaperBadge, txtPrintStatus;
+    private MaterialButton btnReset, btnRotatePhoto, btnFill, btnPrint;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private static final String[] PAPER_LABELS = new String[]{
+            "A4 210 × 297 mm", "Letter 8.5 × 11 in", "4 × 6 in Photo"
+    };
+    private static final String[] QUALITY_LABELS = new String[]{"Draft", "Standard", "High"};
+    private static final String[] DUPLEX_LABELS = new String[]{"Off", "Long edge", "Short edge"};
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,52 +70,57 @@ public class PrintActivity extends AppCompatActivity {
         toolbar.setNavigationIcon(androidx.appcompat.R.drawable.abc_ic_ab_back_material);
         toolbar.setNavigationOnClickListener(v -> finish());
 
-        imgPreview = findViewById(R.id.imgPreview);
-        txtPdfPreviewLabel = findViewById(R.id.txtPdfPreviewLabel);
-        txtCopies = findViewById(R.id.txtCopies);
+        printCanvas = findViewById(R.id.printCanvas);
+        imgPdfPreview = findViewById(R.id.imgPdfPreview);
+        txtPaperBadge = findViewById(R.id.txtPaperBadge);
         txtPrintStatus = findViewById(R.id.txtPrintStatus);
-        spPaper = findViewById(R.id.spPaper);
-        spColor = findViewById(R.id.spColor);
-        spDuplex = findViewById(R.id.spDuplex);
-        spQuality = findViewById(R.id.spQuality);
-        chkBorderless = findViewById(R.id.chkBorderless);
-        chkCropFill = findViewById(R.id.chkCropFill);
-        btnPrintDirect = findViewById(R.id.btnPrintDirect);
-        btnPrintSystem = findViewById(R.id.btnPrintSystem);
+        btnReset = findViewById(R.id.btnReset);
         btnRotatePhoto = findViewById(R.id.btnRotatePhoto);
+        btnFill = findViewById(R.id.btnFill);
+        btnPrint = findViewById(R.id.btnPrint);
 
-        setupSpinners();
         resolveIntent(getIntent());
+        toolbar.setTitle(isPdf ? "Print Documents" : "Print Photos");
 
+        findViewById(R.id.btnPrintSettings).setOnClickListener(v -> showSettingsDialog());
+        txtPaperBadge.setOnClickListener(v -> showSettingsDialog());
+
+        btnReset.setOnClickListener(v -> {
+            fillMode = false;
+            btnFill.setText("FILL");
+            printCanvas.resetPlacement();
+        });
         btnRotatePhoto.setOnClickListener(v -> {
             if (loadedBitmap == null) return;
-            android.graphics.Matrix m = new android.graphics.Matrix();
+            Matrix m = new Matrix();
             m.postRotate(90);
             loadedBitmap = Bitmap.createBitmap(
                     loadedBitmap, 0, 0, loadedBitmap.getWidth(), loadedBitmap.getHeight(), m, true);
-            photoRotationDeg = (photoRotationDeg + 90) % 360;
-            imgPreview.setImageBitmap(loadedBitmap);
+            printCanvas.setBitmap(loadedBitmap, true);
+        });
+        btnFill.setText("FILL");
+        btnFill.setOnClickListener(v -> {
+            fillMode = !fillMode;
+            if (fillMode) {
+                printCanvas.fillPage();
+                btnFill.setText("FIT");
+            } else {
+                printCanvas.resetPlacement();
+                btnFill.setText("FILL");
+            }
         });
 
-        findViewById(R.id.btnCopiesMinus).setOnClickListener(v -> {
-            if (copies > 1) copies--;
-            txtCopies.setText(String.valueOf(copies));
-        });
-        findViewById(R.id.btnCopiesPlus).setOnClickListener(v -> {
-            if (copies < 99) copies++;
-            txtCopies.setText(String.valueOf(copies));
-        });
-        chkCropFill.setOnCheckedChangeListener((b, checked) ->
-                imgPreview.setScaleType(checked ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER));
-
-        btnPrintDirect.setOnClickListener(v -> doDirectIppPrint());
-        btnPrintSystem.setOnClickListener(v -> doAndroidSystemPrint());
+        btnPrint.setOnClickListener(v -> executePrint());
 
         if (isPdf) {
-            chkBorderless.setVisibility(View.GONE);
-            chkCropFill.setVisibility(View.GONE);
+            printCanvas.setVisibility(View.GONE);
+            imgPdfPreview.setVisibility(View.VISIBLE);
+            btnReset.setVisibility(View.GONE);
             btnRotatePhoto.setVisibility(View.GONE);
+            btnFill.setVisibility(View.GONE);
+            txtPrintStatus.setText("Tap gear icon for Copies, Paper, Color & Duplex");
         }
+        updatePaperBadge();
         loadPreview();
     }
 
@@ -113,30 +137,18 @@ public class PrintActivity extends AppCompatActivity {
             fileUri = intent.getData();
             isPdf = intent.getBooleanExtra("isPdf", false);
         }
-        if (printer != null) {
-            txtPrintStatus.setText("Printer: " + printer.getDisplayModel() + " (" + printer.host + ")");
-        } else {
-            txtPrintStatus.setText("No Wi-Fi printer saved — use Android Print Service or select one on Home.");
-        }
     }
 
-    private void setupSpinners() {
-        spPaper.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"A4 (210 × 297 mm)", "Letter (8.5 × 11 in)", "4 × 6 in Photo"}));
-        spColor.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"Color", "Grayscale (Black & White)"}));
-        spDuplex.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"One-sided", "Two-sided (Long edge)", "Two-sided (Short edge)"}));
-        spQuality.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"Draft", "Normal", "High"}));
-        spQuality.setSelection(1);
+    private void updatePaperBadge() {
+        String label = PAPER_LABELS[paper];
+        String colorTag = grayscale ? " · B&W" : "";
+        txtPaperBadge.setText(label + colorTag);
     }
 
     private void loadPreview() {
         if (fileUri == null) {
             txtPrintStatus.setText("No file selected.");
-            btnPrintDirect.setEnabled(false);
-            btnPrintSystem.setEnabled(false);
+            btnPrint.setEnabled(false);
             return;
         }
         executor.execute(() -> {
@@ -151,20 +163,24 @@ public class PrintActivity extends AppCompatActivity {
                                 Math.max(1, page.getWidth() * 2),
                                 Math.max(1, page.getHeight() * 2),
                                 Bitmap.Config.ARGB_8888);
-                        bmp.eraseColor(android.graphics.Color.WHITE);
+                        bmp.eraseColor(Color.WHITE);
                         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                         page.close();
                         renderer.close();
                         pfd.close();
                         mainHandler.post(() -> {
-                            imgPreview.setImageBitmap(bmp);
-                            txtPdfPreviewLabel.setText("PDF · " + pageCount + (pageCount == 1 ? " page" : " pages"));
-                            txtPdfPreviewLabel.setVisibility(View.VISIBLE);
+                            imgPdfPreview.setImageBitmap(bmp);
+                            txtPrintStatus.setText("PDF · " + pageCount + (pageCount == 1 ? " page" : " pages"));
                         });
                     }
                 } else {
                     loadedBitmap = PrintHelper.decodeBitmap(this, fileUri, 2400);
-                    mainHandler.post(() -> imgPreview.setImageBitmap(loadedBitmap));
+                    mainHandler.post(() -> {
+                        printCanvas.setPaper(paper);
+                        printCanvas.setBorderless(borderless);
+                        printCanvas.setGrayscale(grayscale);
+                        printCanvas.setBitmap(loadedBitmap, true);
+                    });
                 }
             } catch (Exception e) {
                 mainHandler.post(() -> txtPrintStatus.setText("Preview error: " + e.getMessage()));
@@ -172,13 +188,180 @@ public class PrintActivity extends AppCompatActivity {
         });
     }
 
-    private PrintHelper.LayoutSpec buildSpec() {
-        PrintHelper.LayoutSpec spec = new PrintHelper.LayoutSpec();
-        spec.paper = spPaper.getSelectedItemPosition();
-        spec.borderless = chkBorderless.isChecked();
-        spec.cropToFill = chkCropFill.isChecked();
-        spec.grayscale = spColor.getSelectedItemPosition() == 1;
-        return spec;
+    private void reopenSettings() {
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            settingsDialog.dismiss();
+        }
+        showSettingsDialog();
+    }
+
+    private void showSettingsDialog() {
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            settingsDialog.dismiss();
+        }
+        float d = getResources().getDisplayMetrics().density;
+        ScrollView sv = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding((int) (16 * d), (int) (8 * d), (int) (16 * d), (int) (8 * d));
+        sv.addView(list);
+
+        // Printer row
+        addSettingRow(list, "Printer", printer != null ? printer.getDisplayModel() : "None (System Print)", null);
+
+        // Copies row
+        LinearLayout copiesRow = new LinearLayout(this);
+        copiesRow.setOrientation(LinearLayout.HORIZONTAL);
+        copiesRow.setGravity(Gravity.CENTER_VERTICAL);
+        copiesRow.setPadding(0, (int) (10 * d), 0, (int) (10 * d));
+        TextView cTitle = new TextView(this);
+        cTitle.setText("Copies");
+        cTitle.setTextSize(15f);
+        cTitle.setTextColor(Color.parseColor("#1A1F2B"));
+        cTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        copiesRow.addView(cTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView cVal = new TextView(this);
+        cVal.setText(String.valueOf(copies));
+        cVal.setTextSize(16f);
+        cVal.setGravity(Gravity.CENTER);
+        cVal.setPadding((int) (14 * d), 0, (int) (14 * d), 0);
+
+        MaterialButton minus = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        minus.setText("−");
+        minus.setMinWidth(0);
+        minus.setMinimumWidth((int) (42 * d));
+        minus.setOnClickListener(v -> {
+            if (copies > 1) copies--;
+            cVal.setText(String.valueOf(copies));
+        });
+        MaterialButton plus = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        plus.setText("+");
+        plus.setMinWidth(0);
+        plus.setMinimumWidth((int) (42 * d));
+        plus.setOnClickListener(v -> {
+            if (copies < 99) copies++;
+            cVal.setText(String.valueOf(copies));
+        });
+        copiesRow.addView(minus);
+        copiesRow.addView(cVal);
+        copiesRow.addView(plus);
+        list.addView(copiesRow);
+        addDivider(list);
+
+        // Paper Size
+        addSettingRow(list, "Paper Size", PAPER_LABELS[paper], v ->
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("Paper Size")
+                        .setSingleChoiceItems(PAPER_LABELS, paper, (d1, which) -> {
+                            paper = which;
+                            printCanvas.setPaper(paper);
+                            updatePaperBadge();
+                            d1.dismiss();
+                            reopenSettings();
+                        }).show());
+
+        // Layout (Borders / Borderless)
+        if (!isPdf) {
+            addSettingRow(list, "Layout", borderless ? "Borderless" : "Borders", v -> {
+                String[] opts = new String[]{"Borders", "Borderless"};
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("Layout")
+                        .setSingleChoiceItems(opts, borderless ? 1 : 0, (d1, which) -> {
+                            borderless = (which == 1);
+                            printCanvas.setBorderless(borderless);
+                            d1.dismiss();
+                            reopenSettings();
+                        }).show();
+            });
+        }
+
+        // Print Quality
+        addSettingRow(list, "Print Quality", QUALITY_LABELS[qualityIdx], v ->
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("Print Quality")
+                        .setSingleChoiceItems(QUALITY_LABELS, qualityIdx, (d1, which) -> {
+                            qualityIdx = which;
+                            d1.dismiss();
+                            reopenSettings();
+                        }).show());
+
+        // Color
+        addSettingRow(list, "Color", grayscale ? "B&W" : "Color", v -> {
+            String[] opts = new String[]{"Color", "B&W"};
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle("Color")
+                    .setSingleChoiceItems(opts, grayscale ? 1 : 0, (d1, which) -> {
+                        grayscale = (which == 1);
+                        printCanvas.setGrayscale(grayscale);
+                        updatePaperBadge();
+                        d1.dismiss();
+                        showSettingsDialog();
+                    }).show();
+        });
+
+        // 2-Sided Printing
+        addSettingRow(list, "2-Sided Printing", DUPLEX_LABELS[duplexIdx], v ->
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("2-Sided Printing")
+                        .setSingleChoiceItems(DUPLEX_LABELS, duplexIdx, (d1, which) -> {
+                            duplexIdx = which;
+                            d1.dismiss();
+                            reopenSettings();
+                        }).show());
+
+        // Print Method
+        addSettingRow(list, "Print Method", useSystemPrint ? "Android Print Service" : "Direct Wi-Fi IPP", v -> {
+            String[] opts = new String[]{"Direct Wi-Fi IPP", "Android Print Service"};
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle("Print Method")
+                    .setSingleChoiceItems(opts, useSystemPrint ? 1 : 0, (d1, which) -> {
+                        useSystemPrint = (which == 1);
+                        d1.dismiss();
+                        showSettingsDialog();
+                    }).show();
+        });
+
+        settingsDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("Print Settings")
+                .setView(sv)
+                .setPositiveButton("DONE", null)
+                .show();
+    }
+
+    private void addSettingRow(LinearLayout parent, String title, String value, View.OnClickListener click) {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, (int) (13 * d), 0, (int) (13 * d));
+        if (click != null) {
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(click);
+        }
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(15f);
+        t.setTextColor(Color.parseColor("#1A1F2B"));
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView v = new TextView(this);
+        v.setText(value + (click != null ? "  ›" : ""));
+        v.setTextSize(14f);
+        v.setTextColor(Color.parseColor("#5F6B7A"));
+        row.addView(v);
+
+        parent.addView(row);
+        addDivider(parent);
+    }
+
+    private void addDivider(LinearLayout parent) {
+        View line = new View(this);
+        line.setBackgroundColor(Color.parseColor("#E2E7EF"));
+        parent.addView(line, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1));
     }
 
     private byte[] preparePdfBytes() throws Exception {
@@ -186,36 +369,53 @@ public class PrintActivity extends AppCompatActivity {
             return PrintHelper.readUriBytes(this, fileUri);
         } else {
             Bitmap bmp = loadedBitmap != null ? loadedBitmap : PrintHelper.decodeBitmap(this, fileUri, 3000);
-            return PrintHelper.renderBitmapToPdf(bmp, buildSpec());
+            int[] sz = printCanvas.getPageSizePts();
+            RectF rect = printCanvas.getPhotoRectOnPdfPage(sz[0], sz[1]);
+            return PrintHelper.renderBitmapToPdfPlaced(bmp, sz[0], sz[1], rect, borderless, grayscale);
         }
     }
 
-    private void doDirectIppPrint() {
-        if (printer == null) {
-            Toast.makeText(this, "No Wi-Fi printer selected. Use Home → Find Printers.", Toast.LENGTH_LONG).show();
+    private void executePrint() {
+        if (useSystemPrint || printer == null) {
+            btnPrint.setEnabled(false);
+            txtPrintStatus.setText("Preparing print dialog...");
+            executor.execute(() -> {
+                try {
+                    byte[] pdfBytes = preparePdfBytes();
+                    mainHandler.post(() -> {
+                        btnPrint.setEnabled(true);
+                        txtPrintStatus.setText("Drag photo to move · Pinch or drag corner to resize");
+                        PrintHelper.printViaAndroidManager(this, "My Epson Print", pdfBytes, paper, copies);
+                    });
+                } catch (Exception e) {
+                    mainHandler.post(() -> {
+                        btnPrint.setEnabled(true);
+                        txtPrintStatus.setText("Error: " + e.getMessage());
+                    });
+                }
+            });
             return;
         }
-        btnPrintDirect.setEnabled(false);
-        txtPrintStatus.setText("Preparing and sending to " + printer.getDisplayModel() + "...");
+
+        btnPrint.setEnabled(false);
+        txtPrintStatus.setText("Sending to " + printer.getDisplayModel() + "...");
 
         IppClient.PrintOptions opts = new IppClient.PrintOptions();
         opts.jobName = isPdf ? "PDF Document" : "Photo Print";
         opts.documentFormat = "application/pdf";
         opts.copies = copies;
-        opts.media = PrintHelper.getIppMediaKeyword(spPaper.getSelectedItemPosition());
-        opts.colorMode = spColor.getSelectedItemPosition() == 1 ? "monochrome" : "color";
-        int duplexIdx = spDuplex.getSelectedItemPosition();
+        opts.media = PrintHelper.getIppMediaKeyword(paper);
+        opts.colorMode = grayscale ? "monochrome" : "color";
         opts.sides = duplexIdx == 1 ? "two-sided-long-edge"
                 : (duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");
-        int qIdx = spQuality.getSelectedItemPosition();
-        opts.quality = qIdx == 0 ? 3 : (qIdx == 2 ? 5 : 4);
+        opts.quality = qualityIdx == 0 ? 3 : (qualityIdx == 2 ? 5 : 4);
 
         executor.execute(() -> {
             try {
                 byte[] pdfBytes = preparePdfBytes();
                 IppClient.PrintResult res = IppClient.printJob(printer, pdfBytes, opts);
                 mainHandler.post(() -> {
-                    btnPrintDirect.setEnabled(true);
+                    btnPrint.setEnabled(true);
                     if (res.ok) {
                         txtPrintStatus.setText("✓ " + res.message);
                         Toast.makeText(this, "Print job sent!", Toast.LENGTH_SHORT).show();
@@ -226,27 +426,8 @@ public class PrintActivity extends AppCompatActivity {
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
-                    btnPrintDirect.setEnabled(true);
+                    btnPrint.setEnabled(true);
                     txtPrintStatus.setText("✗ Error: " + e.getMessage());
-                });
-            }
-        });
-    }
-
-    private void doAndroidSystemPrint() {
-        btnPrintSystem.setEnabled(false);
-        int paper = spPaper.getSelectedItemPosition();
-        executor.execute(() -> {
-            try {
-                byte[] pdfBytes = preparePdfBytes();
-                mainHandler.post(() -> {
-                    btnPrintSystem.setEnabled(true);
-                    PrintHelper.printViaAndroidManager(this, "My Epson Print", pdfBytes, paper, copies);
-                });
-            } catch (Exception e) {
-                mainHandler.post(() -> {
-                    btnPrintSystem.setEnabled(true);
-                    txtPrintStatus.setText("Error preparing PDF: " + e.getMessage());
                 });
             }
         });

@@ -91,6 +91,36 @@ public class PrintHelper {
         }
     }
 
+    public static byte[] renderBitmapToPdfPlaced(Bitmap bmp, int pageW, int pageH, RectF destRect,
+                                                 boolean borderless, boolean grayscale) throws IOException {
+        PdfDocument doc = new PdfDocument();
+        PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pageW, pageH, 1).create();
+        PdfDocument.Page page = doc.startPage(info);
+        Canvas canvas = page.getCanvas();
+        canvas.drawColor(Color.WHITE);
+
+        float margin = borderless ? 0f : 24f;
+        RectF clip = new RectF(margin, margin, pageW - margin, pageH - margin);
+
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        if (grayscale) {
+            android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+            cm.setSaturation(0f);
+            paint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+        }
+
+        canvas.save();
+        canvas.clipRect(clip);
+        canvas.drawBitmap(bmp, null, destRect, paint);
+        canvas.restore();
+
+        doc.finishPage(page);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        doc.writeTo(out);
+        doc.close();
+        return out.toByteArray();
+    }
+
     public static byte[] renderBitmapToPdf(Bitmap bmp, LayoutSpec spec) throws IOException {
         int[] sz = getPageSizePts(spec.paper);
         int pw = sz[0], ph = sz[1];
