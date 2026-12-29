@@ -400,14 +400,11 @@ public class PrintSettingsActivity extends AppCompatActivity {
     }
 
     private void pick(String title, String[] options, int current, Choice cb) {
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(title)
-                .setSingleChoiceItems(options, current, (dlg, which) -> {
-                    cb.onPick(which);
-                    LocalPrefs.savePrintSettings(this, settings);
-                    dlg.dismiss();
-                    renderRows();
-                }).show();
+        me.print.ui.BoxPickerDialog.show(this, title, options, current, which -> {
+            cb.onPick(which);
+            LocalPrefs.savePrintSettings(this, settings);
+            renderRows();
+        });
     }
 
     private TextView makeStepButton(String sym) {

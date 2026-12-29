@@ -62,14 +62,11 @@ public class ScanSettingsActivity extends AppCompatActivity {
                 names[i] = saved.get(i).getDisplayModel() + " (" + saved.get(i).host + ")";
                 if (printer != null && saved.get(i).host.equalsIgnoreCase(printer.host)) checked = i;
             }
-            new MaterialAlertDialogBuilder(this)
-                    .setTitle("Scanner")
-                    .setSingleChoiceItems(names, checked, (dlg, which) -> {
-                        printer = saved.get(which);
-                        LocalPrefs.savePrinter(this, printer);
-                        dlg.dismiss();
-                        renderRows();
-                    }).show();
+            me.print.ui.BoxPickerDialog.show(this, "Scanner", names, checked, which -> {
+                printer = saved.get(which);
+                LocalPrefs.savePrinter(this, printer);
+                renderRows();
+            });
         });
 
         addGap();
@@ -102,14 +99,11 @@ public class ScanSettingsActivity extends AppCompatActivity {
     }
 
     private void pick(String title, String[] options, int current, Choice cb) {
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(title)
-                .setSingleChoiceItems(options, current, (dlg, which) -> {
-                    cb.onPick(which);
-                    LocalPrefs.saveScanSettings(this, settings);
-                    dlg.dismiss();
-                    renderRows();
-                }).show();
+        me.print.ui.BoxPickerDialog.show(this, title, options, current, which -> {
+            cb.onPick(which);
+            LocalPrefs.saveScanSettings(this, settings);
+            renderRows();
+        });
     }
 
     private void addRow(String title, String value, View.OnClickListener click) {
