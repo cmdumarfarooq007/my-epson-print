@@ -45,6 +45,73 @@ public class LocalPrefs {
     private static final String KEY_SCAN_COLOR = "scan_color";
     private static final String KEY_SCAN_DPI = "scan_dpi";
     private static final String KEY_SCAN_FORMAT = "scan_format";
+    private static final String KEY_PRINT_HISTORY = "print_history_json";
+    private static final int MAX_HISTORY = 15;
+
+    public static class PrintHistoryItem {
+        public String title = "";
+        public String uri = "";
+        public boolean isPdf = false;
+        public String printerName = "";
+        public int copies = 1;
+        public long timestampMs = 0L;
+    }
+
+    public static void addPrintHistory(Context ctx, PrintHistoryItem item) {
+        if (item == null || item.uri == null || item.uri.trim().isEmpty()) return;
+        synchronized (LOCK) {
+            List<PrintHistoryItem> list = loadPrintHistoryLocked(ctx);
+            list.removeIf(h -> item.uri.equals(h.uri) && item.isPdf == h.isPdf);
+            list.add(0, item);
+            while (list.size() > MAX_HISTORY) {
+                list.remove(list.size() - 1);
+            }
+            JSONArray arr = new JSONArray();
+            for (PrintHistoryItem h : list) {
+                JSONObject o = new JSONObject();
+                try {
+                    o.put("title", h.title == null ? "" : h.title);
+                    o.put("uri", h.uri);
+                    o.put("isPdf", h.isPdf);
+                    o.put("printerName", h.printerName == null ? "" : h.printerName);
+                    o.put("copies", h.copies);
+                    o.put("ts", h.timestampMs);
+                } catch (Exception ignored) {}
+                arr.put(o);
+            }
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(KEY_PRINT_HISTORY, arr.toString())
+                    .apply();
+        }
+    }
+
+    public static List<PrintHistoryItem> loadPrintHistory(Context ctx) {
+        synchronized (LOCK) {
+            return loadPrintHistoryLocked(ctx);
+        }
+    }
+
+    private static List<PrintHistoryItem> loadPrintHistoryLocked(Context ctx) {
+        List<PrintHistoryItem> list = new ArrayList<>();
+        String json = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_PRINT_HISTORY, null);
+        if (json == null || json.isEmpty()) return list;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                PrintHistoryItem h = new PrintHistoryItem();
+                h.title = o.optString("title", "Document");
+                h.uri = o.optString("uri", "");
+                h.isPdf = o.optBoolean("isPdf", false);
+                h.printerName = o.optString("printerName", "");
+                h.copies = o.optInt("copies", 1);
+                h.timestampMs = o.optLong("ts", 0L);
+                if (!h.uri.isEmpty()) list.add(h);
+            }
+        } catch (Exception ignored) {}
+        return list;
+    }
 
     public static class ScanSettings {
         public int sourceIdx = 0; // 0=Document Table, 1=ADF

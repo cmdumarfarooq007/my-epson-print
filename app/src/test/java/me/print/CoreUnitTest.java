@@ -157,4 +157,14 @@ public class CoreUnitTest {
         assertEquals("192.168.1.55", deduped.get(0).host);
         assertEquals("192.168.223.1", deduped.get(1).host);
     }
+
+    @Test
+    public void snmpClient_encodesOidAndGetRequest() {
+        byte[] oid = me.print.net.SnmpClient.encodeOid(new int[]{1, 3, 6, 1, 2, 1, 43});
+        assertEquals(0x2B, oid[0] & 0xFF); // 1*40 + 3 = 43 = 0x2B
+        byte[] req = me.print.net.SnmpClient.buildGetRequest("public",
+                new int[]{1, 3, 6, 1, 2, 1, 43, 11, 1, 1, 6, 1, 1}, 42);
+        assertEquals(0x30, req[0] & 0xFF); // ASN.1 SEQUENCE
+        assertTrue(req.length > 20);
+    }
 }

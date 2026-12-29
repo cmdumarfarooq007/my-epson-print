@@ -107,6 +107,26 @@ public class PrintCanvasView extends View {
         return bitmap;
     }
 
+    public float getCenterXNorm() {
+        return centerXNorm;
+    }
+
+    public float getCenterYNorm() {
+        return centerYNorm;
+    }
+
+    public float getWidthFrac() {
+        return widthFrac;
+    }
+
+    public void setPlacement(float cx, float cy, float wf) {
+        this.centerXNorm = Math.max(0f, Math.min(1f, cx));
+        this.centerYNorm = Math.max(0f, Math.min(1f, cy));
+        this.widthFrac = Math.max(0.15f, Math.min(1.5f, wf));
+        this.initialized = true;
+        invalidate();
+    }
+
     public void setPaper(int paper) {
         this.paper = paper;
         invalidate();

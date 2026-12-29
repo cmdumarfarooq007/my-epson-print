@@ -32,6 +32,8 @@ import me.print.net.PrinterWifiHelper;
 public class MainActivity extends AppCompatActivity {
     private TextView txtPrinterName, txtPrinterSub, txtPrinterBadge;
     private View cardInkSummary;
+    private View cardRecentPrints;
+    private TextView txtRecentSub;
     private LinearLayout layoutInkMini;
 
     private PrinterInfo currentPrinter;
@@ -82,7 +84,14 @@ public class MainActivity extends AppCompatActivity {
         txtPrinterSub = findViewById(R.id.txtPrinterSub);
         txtPrinterBadge = findViewById(R.id.txtPrinterBadge);
         cardInkSummary = findViewById(R.id.cardInkSummary);
+        cardRecentPrints = findViewById(R.id.cardRecentPrints);
+        txtRecentSub = findViewById(R.id.txtRecentSub);
         layoutInkMini = findViewById(R.id.layoutInkMini);
+
+        if (cardRecentPrints != null) {
+            cardRecentPrints.setOnClickListener(v -> showRecentPrintsDialog());
+        }
+        renderRecentPrintsCard();
 
         discovery = new PrinterDiscovery(this);
         currentPrinter = LocalPrefs.loadPrinter(this);
@@ -118,6 +127,40 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         currentPrinter = LocalPrefs.loadPrinter(this);
         renderPrinterHeader();
+        renderRecentPrintsCard();
+    }
+
+    private void renderRecentPrintsCard() {
+        if (cardRecentPrints == null) return;
+        List<LocalPrefs.PrintHistoryItem> history = LocalPrefs.loadPrintHistory(this);
+        if (history.isEmpty()) {
+            cardRecentPrints.setVisibility(View.GONE);
+            return;
+        }
+        LocalPrefs.PrintHistoryItem latest = history.get(0);
+        String label = latest.title + (latest.printerName.isEmpty() ? "" : (" · " + latest.printerName));
+        if (txtRecentSub != null) txtRecentSub.setText(label);
+        cardRecentPrints.setVisibility(View.VISIBLE);
+    }
+
+    private void showRecentPrintsDialog() {
+        List<LocalPrefs.PrintHistoryItem> history = LocalPrefs.loadPrintHistory(this);
+        if (history.isEmpty()) return;
+        String[] labels = new String[history.size()];
+        for (int i = 0; i < history.size(); i++) {
+            LocalPrefs.PrintHistoryItem h = history.get(i);
+            String kind = h.isPdf ? "PDF" : "Photo";
+            labels[i] = h.title + " (" + kind + (h.copies > 1 ? (", " + h.copies + "x") : "") + ")";
+        }
+        me.print.ui.BoxPickerDialog.show(this, "Recent Prints", labels, -1, idx -> {
+            LocalPrefs.PrintHistoryItem chosen = history.get(idx);
+            try {
+                Uri uri = Uri.parse(chosen.uri);
+                openPrintScreen(uri, chosen.isPdf);
+            } catch (Exception e) {
+                Toast.makeText(this, "Could not reopen file", Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     @Override
