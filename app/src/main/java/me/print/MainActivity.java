@@ -218,6 +218,7 @@ public class MainActivity extends AppCompatActivity {
                 if (isFinishing() || !st.ok || st.inkLevels.isEmpty()) return;
                 layoutInkMini.removeAllViews();
                 for (PrinterInfo.InkLevel ink : st.inkLevels) {
+                    if (ink.isWaste) continue;
                     LinearLayout col = new LinearLayout(this);
                     col.setOrientation(LinearLayout.VERTICAL);
                     col.setGravity(Gravity.CENTER);

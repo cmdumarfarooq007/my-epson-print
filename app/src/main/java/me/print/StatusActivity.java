@@ -139,10 +139,20 @@ public class StatusActivity extends AppCompatActivity {
                 layoutMaintBox.removeAllViews();
                 boolean foundMaintBox = false;
                 for (PrinterInfo.InkLevel ink : st.inkLevels) {
-                    String lower = ink.name == null ? "" : ink.name.toLowerCase();
-                    if (lower.contains("maintenance") || lower.contains("waste")) {
+                    if (ink.isWaste) {
                         foundMaintBox = true;
-                        addSplitBar(layoutMaintBox, "", ink.level, "#B59E49");
+                        if (ink.level < 0 && ink.level != -3) {
+                            TextView unk = new TextView(this);
+                            unk.setText("Service life not reported by printer.");
+                            unk.setTextColor(Color.parseColor("#8E959E"));
+                            unk.setPadding(16, 16, 16, 16);
+                            layoutMaintBox.addView(unk);
+                        } else {
+                            // IPP marker-levels for waste-ink is remaining service life (or 100-used);
+                            // clamp cleanly and show exact percentage so it's never misleading.
+                            int pct = ink.level == -3 ? 100 : Math.max(0, Math.min(100, ink.level));
+                            addSplitBar(layoutMaintBox, pct + "%", pct, "#B59E49");
+                        }
                     } else {
                         String shortLabel = cleanInkLabel(ink.name);
                         addSplitBar(layoutInkBars, shortLabel, ink.level, ink.colorHex);
@@ -156,7 +166,11 @@ public class StatusActivity extends AppCompatActivity {
                     layoutInkBars.addView(empty);
                 }
                 if (!foundMaintBox) {
-                    addSplitBar(layoutMaintBox, "", 0, "#B59E49");
+                    TextView empty = new TextView(this);
+                    empty.setText("Not reported by this printer.");
+                    empty.setTextColor(Color.parseColor("#8E959E"));
+                    empty.setPadding(16, 16, 16, 16);
+                    layoutMaintBox.addView(empty);
                 }
             });
         });

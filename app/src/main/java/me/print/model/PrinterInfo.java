@@ -122,11 +122,25 @@ public class PrinterInfo implements Serializable {
         public String name;
         public int level; // 0-100, or -1/-2/-3 unknown
         public String colorHex;
+        public String markerType = "";
+        public boolean isWaste = false;
 
         public InkLevel(String name, int level, String colorHex) {
+            this(name, level, colorHex, "");
+        }
+
+        public InkLevel(String name, int level, String colorHex, String markerType) {
             this.name = name;
             this.level = level;
             this.colorHex = colorHex;
+            this.markerType = markerType == null ? "" : markerType;
+            String nl = name == null ? "" : name.toLowerCase();
+            String tl = this.markerType.toLowerCase();
+            this.isWaste = tl.contains("waste")
+                    || nl.contains("maintenance")
+                    || nl.contains("waste")
+                    || nl.contains("absorber")
+                    || nl.contains("ink pad");
         }
     }
 }

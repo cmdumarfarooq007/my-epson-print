@@ -101,6 +101,7 @@ public class IppClient {
             writeAdditionalString(out, VAL_KEYWORD, "marker-names");
             writeAdditionalString(out, VAL_KEYWORD, "marker-levels");
             writeAdditionalString(out, VAL_KEYWORD, "marker-colors");
+            writeAdditionalString(out, VAL_KEYWORD, "marker-types");
             writeAdditionalString(out, VAL_KEYWORD, "document-format-supported");
             writeAdditionalString(out, VAL_KEYWORD, "sides-supported");
             out.writeByte(TAG_END);
@@ -127,13 +128,15 @@ public class IppClient {
             List<String> names = parsed.getStrings("marker-names");
             List<Integer> levels = parsed.getInts("marker-levels");
             List<String> colors = parsed.getStrings("marker-colors");
+            List<String> types = parsed.getStrings("marker-types");
             int count = Math.max(names.size(), levels.size());
             for (int i = 0; i < count; i++) {
                 String n = i < names.size() ? names.get(i) : ("Tank " + (i + 1));
                 int lvl = i < levels.size() ? levels.get(i) : -1;
                 String hex = i < colors.size() ? colors.get(i) : guessColor(n);
                 if (hex == null || !hex.startsWith("#")) hex = guessColor(n);
-                status.inkLevels.add(new PrinterInfo.InkLevel(n, lvl, hex));
+                String mType = i < types.size() ? types.get(i) : "";
+                status.inkLevels.add(new PrinterInfo.InkLevel(n, lvl, hex, mType));
             }
             if (status.ok && status.inkLevels.isEmpty()) {
                 // Fallback to SNMPv2c Printer-MIB (UDP 161) when IPP omits marker-levels
