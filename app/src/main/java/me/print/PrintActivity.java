@@ -622,15 +622,15 @@ public class PrintActivity extends AppCompatActivity {
             try { latch.await(4500, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
             probePool.shutdownNow();
 
-            List<PrinterInfo> availableList = new ArrayList<>();
+            List<PrinterInfo> rawAvailable = new ArrayList<>();
             for (int i = 0; i < printers.size(); i++) {
                 if (isAvailable[i]) {
-                    availableList.add(printers.get(i));
+                    rawAvailable.add(printers.get(i));
                 }
             }
             // If the same printer model is saved under both Router IP and Wi-Fi Direct,
             // prefer the reachable Router IP automatically.
-            availableList = PrinterInfo.deduplicatePreferRouter(availableList);
+            final List<PrinterInfo> availableList = PrinterInfo.deduplicatePreferRouter(rawAvailable);
             List<String> availableLabels = new ArrayList<>();
             for (PrinterInfo p : availableList) {
                 int origIdx = printers.indexOf(p);
