@@ -857,7 +857,29 @@ public class PrintActivity extends AppCompatActivity {
         box.addView(txtPct);
 
         final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AtomicBoolean cancelAttempted = new AtomicBoolean(false);
+        final AtomicBoolean cancelConfirmed = new AtomicBoolean(false);
         final int[] activeJobId = new int[]{-1};
+        final String[] activeJobUri = new String[]{""};
+
+        final java.util.function.Consumer<IppClient.PrintResult> recordAndCancelIfNeeded = r -> {
+            if (r == null) return;
+            boolean hasUri = r.jobUri != null && !r.jobUri.trim().isEmpty();
+            if (r.jobId > 0) activeJobId[0] = r.jobId;
+            if (hasUri) activeJobUri[0] = r.jobUri.trim();
+            if (cancelled.get() && (r.jobId > 0 || hasUri)) {
+                cancelAttempted.set(true);
+                final int jid = r.jobId;
+                final String juri = hasUri ? r.jobUri.trim() : null;
+                try {
+                    cancelExecutor.execute(() -> {
+                        if (IppClient.cancelJob(targetPrinter, jid, juri)) {
+                            cancelConfirmed.set(true);
+                        }
+                    });
+                } catch (Exception ignored) {}
+            }
+        };
 
         AlertDialog progressDlg = new MaterialAlertDialogBuilder(this)
                 .setTitle("Printing to " + targetPrinter.getDisplayModel())
@@ -867,9 +889,18 @@ public class PrintActivity extends AppCompatActivity {
                     cancelled.set(true);
                     txtStage.setText("Cancelling job...");
                     int jid = activeJobId[0];
-                    if (jid > 0) {
+                    String juri = activeJobUri[0];
+                    boolean hasUri = juri != null && !juri.trim().isEmpty();
+                    if (jid > 0 || hasUri) {
+                        cancelAttempted.set(true);
                         // Separate executor so Cancel runs immediately even while upload/polling thread is busy
-                        cancelExecutor.execute(() -> IppClient.cancelJob(targetPrinter, jid));
+                        try {
+                            cancelExecutor.execute(() -> {
+                                if (IppClient.cancelJob(targetPrinter, jid, hasUri ? juri : null)) {
+                                    cancelConfirmed.set(true);
+                                }
+                            });
+                        } catch (Exception ignored) {}
                     }
                 })
                 .create();
@@ -929,7 +960,8 @@ public class PrintActivity extends AppCompatActivity {
                         opts.documentFormat = "image/jpeg";
                         opts.jobName = "Sheet " + curSheet + "/" + totalSheets;
                         res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled);
-                        if (!res.ok) break;
+                        recordAndCancelIfNeeded.accept(res);
+                        if (!res.ok || cancelled.get()) break;
                     }
                 } else if (!isPdf && photosPerPage == 1 && photoUris.size() > 1) {
                     // Print EACH selected image on its OWN separate page (decode 1 photo at a time)
@@ -960,7 +992,8 @@ public class PrintActivity extends AppCompatActivity {
                         opts.documentFormat = "image/jpeg";
                         opts.jobName = "Photo " + cur + "/" + totalPhotos;
                         res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled);
-                        if (!res.ok) break;
+                        recordAndCancelIfNeeded.accept(res);
+                        if (!res.ok || cancelled.get()) break;
                     }
                 } else if (!isPdf) {
                     setProgress.accept(10, "Rendering photo...");
@@ -970,11 +1003,13 @@ public class PrintActivity extends AppCompatActivity {
                     byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
                     opts.documentFormat = "image/jpeg";
                     res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled);
+                    recordAndCancelIfNeeded.accept(res);
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
                         setProgress.accept(15, "Retrying as PDF...");
                         byte[] pdfBytes = PrintHelper.renderBitmapToPdfPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
                         opts.documentFormat = "application/pdf";
                         res = IppClient.printJob(targetPrinter, pdfBytes, opts, up, cancelled);
+                        recordAndCancelIfNeeded.accept(res);
                     }
                 } else {
                     setProgress.accept(10, "Preparing PDF pages...");
@@ -988,6 +1023,7 @@ public class PrintActivity extends AppCompatActivity {
 
                     opts.documentFormat = "application/pdf";
                     res = IppClient.printJob(targetPrinter, jobPdf, opts, up, cancelled);
+                    recordAndCancelIfNeeded.accept(res);
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
                         // Try TRUE multi-page hardware DUPLEX via image/pwg-raster (PWG 5102.4)!
                         setProgress.accept(18, "Encoding pages for duplex print...");
@@ -1003,6 +1039,7 @@ public class PrintActivity extends AppCompatActivity {
                             opts.sides = settings.duplexIdx == 1 ? "two-sided-long-edge"
                                     : (settings.duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");
                             res = IppClient.printJobFile(targetPrinter, pwgFile, opts, up, cancelled);
+                            recordAndCancelIfNeeded.accept(res);
                         } finally {
                             PdfPasswordHelper.deleteQuietly(pwgFile);
                         }
@@ -1047,7 +1084,8 @@ public class PrintActivity extends AppCompatActivity {
                                 byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx);
                                 opts.jobName = "PDF Page " + dispPage;
                                 res = IppClient.printJob(targetPrinter, jpegPage, opts, up, cancelled);
-                                if (!res.ok) break;
+                                recordAndCancelIfNeeded.accept(res);
+                                if (!res.ok || cancelled.get()) break;
                             }
                         }
                     }
@@ -1102,8 +1140,14 @@ public class PrintActivity extends AppCompatActivity {
                         try { progressDlg.dismiss(); } catch (Exception ignored) {}
                     }
                     if (cancelled.get()) {
-                        txtPrintStatus.setText("Print job canceled");
-                        Toast.makeText(this, "Print job canceled", Toast.LENGTH_SHORT).show();
+                        String msg;
+                        if (cancelConfirmed.get() || (!cancelAttempted.get() && activeJobId[0] <= 0)) {
+                            msg = "Print job canceled";
+                        } else {
+                            msg = "Cancel sent, but printer may finish this page — press Stop on printer if needed";
+                        }
+                        txtPrintStatus.setText(msg);
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                     } else if (finalRes.ok && finalCompleted) {
                         txtPrintStatus.setText("100% · ✓ Print complete!");
                         Toast.makeText(this, "Print complete!", Toast.LENGTH_SHORT).show();

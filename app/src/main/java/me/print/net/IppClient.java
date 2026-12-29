@@ -521,6 +521,42 @@ public class IppClient {
      * Sends Cancel-Job (0x0008) so a cancelled job doesn't leave the printer busy.
      */
     public static boolean cancelJob(PrinterInfo printer, int jobId) {
+        return cancelJob(printer, jobId, null);
+    }
+
+    /**
+     * Sends Cancel-Job (0x0008) preferring job-uri when available, falling back
+     * to printer-uri + job-id. Returns true only if the printer accepted the cancel
+     * (HTTP OK and IPP status code &lt; 0x0400).
+     */
+    public static boolean cancelJob(PrinterInfo printer, int jobId, String jobUri) {
+        boolean hasJobUri = jobUri != null && !jobUri.trim().isEmpty();
+        if (!hasJobUri && jobId <= 0) return false;
+
+        if (hasJobUri) {
+            try {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                DataOutputStream out = new DataOutputStream(buf);
+                out.writeByte(2);
+                out.writeByte(0);
+                out.writeShort(IPP_OP_CANCEL_JOB);
+                out.writeInt(4);
+
+                out.writeByte(TAG_OPERATION);
+                writeStringAttr(out, VAL_CHARSET, "attributes-charset", "utf-8");
+                writeStringAttr(out, VAL_NATURAL_LANG, "attributes-natural-language", "en");
+                writeStringAttr(out, VAL_URI, "job-uri", jobUri.trim());
+                writeStringAttr(out, VAL_NAME_NO_LANG, "requesting-user-name", "MyEpsonPrint");
+                out.writeByte(TAG_END);
+
+                byte[] response = postIpp(printer, buf.toByteArray(), 3500, 4000, null, null);
+                IppResponse parsed = parseResponse(response);
+                if (parsed.statusCode < 0x0400) return true;
+            } catch (Exception ignored) {
+                // Fall back to printer-uri + job-id below
+            }
+        }
+
         if (jobId <= 0) return false;
         try {
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
