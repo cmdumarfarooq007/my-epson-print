@@ -26,13 +26,30 @@
             android:contentDescription="Back" />
 
         <TextView
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:layout_marginStart="4dp"
             android:text="Scan"
             android:textColor="#002B80"
             android:textSize="20sp" />
+
+        <TextView
+            android:id="@+id/txtScanPrinterBadge"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="6dp"
+            android:gravity="end|center_vertical"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:text="Select Scanner ›"
+            android:textColor="#5F6B7A"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?attr/selectableItemBackground" />
 
         <ImageButton
             android:id="@+id/btnScanSettings"

@@ -47,7 +47,7 @@ public class ScanActivity extends AppCompatActivity {
     private PrinterInfo printer;
     private LocalPrefs.ScanSettings scanSettings;
 
-    private TextView txtScanPrompt, txtScanStatus;
+    private TextView txtScanPrompt, txtScanStatus, txtScanPrinterBadge;
     private View layoutScanProgress;
     private ProgressBar scanProgressBar;
     private ImageView imgScanned;
@@ -66,6 +66,7 @@ public class ScanActivity extends AppCompatActivity {
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
                 scanSettings = LocalPrefs.loadScanSettings(this);
                 printer = LocalPrefs.loadPrinter(this);
+                updateScanPrinterBadge();
             });
 
     @Override
@@ -80,6 +81,7 @@ public class ScanActivity extends AppCompatActivity {
 
         txtScanPrompt = findViewById(R.id.txtScanPrompt);
         txtScanStatus = findViewById(R.id.txtScanStatus);
+        txtScanPrinterBadge = findViewById(R.id.txtScanPrinterBadge);
         layoutScanProgress = findViewById(R.id.layoutScanProgress);
         scanProgressBar = findViewById(R.id.scanProgressBar);
         imgScanned = findViewById(R.id.imgScanned);
@@ -88,6 +90,33 @@ public class ScanActivity extends AppCompatActivity {
         btnPrintScan = findViewById(R.id.btnPrintScan);
         btnRotateScan = findViewById(R.id.btnRotateScan);
         btnStartScan = findViewById(R.id.btnStartScan);
+
+        updateScanPrinterBadge();
+        txtScanPrinterBadge.setOnClickListener(v ->
+                me.print.ui.PrinterPickerDialog.show(this, printer, "Scanner", false, picked -> {
+                    printer = picked;
+                    LocalPrefs.savePrinter(this, picked);
+                    updateScanPrinterBadge();
+                    if (picked.wifiSsid != null && !picked.wifiSsid.trim().isEmpty()) {
+                        PrinterWifiHelper.connect(this, picked.wifiSsid, picked.wifiPassword,
+                                new PrinterWifiHelper.Callback() {
+                                    @Override public void onConnected() {
+                                        if (!isFinishing()) {
+                                            Toast.makeText(ScanActivity.this,
+                                                    "Connected to " + picked.getDisplayModel(),
+                                                    Toast.LENGTH_SHORT).show();
+                                        }
+                                    }
+                                    @Override public void onUnavailable(String reason) {
+                                        if (!isFinishing()) {
+                                            Toast.makeText(ScanActivity.this, reason, Toast.LENGTH_LONG).show();
+                                        }
+                                    }
+                                });
+                    } else {
+                        PrinterWifiHelper.release(this);
+                    }
+                }));
 
         findViewById(R.id.btnScanBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnScanSettings).setOnClickListener(v ->
@@ -98,6 +127,19 @@ public class ScanActivity extends AppCompatActivity {
         btnShareScan.setOnClickListener(v -> shareLastScan());
         btnPrintScan.setOnClickListener(v -> printLastScan());
         btnRotateScan.setOnClickListener(v -> rotateLastScan());
+    }
+
+    private void updateScanPrinterBadge() {
+        if (txtScanPrinterBadge == null) return;
+        if (printer == null) {
+            txtScanPrinterBadge.setText("Select Scanner ›");
+        } else {
+            String shortName = printer.getDisplayModel()
+                    .replace("EPSON ", "")
+                    .replace(" Series", "")
+                    .trim();
+            txtScanPrinterBadge.setText(shortName + " ›");
+        }
     }
 
     private void setActionIconsEnabled(boolean enabled) {
