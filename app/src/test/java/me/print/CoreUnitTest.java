@@ -131,4 +131,12 @@ public class CoreUnitTest {
         assertEquals("Printer Security Update Needed", cert.title);
         assertTrue(cert.rawDetails.contains("Certificate mismatch"));
     }
+
+    @Test
+    public void pdfPasswordHelper_detectsPasswordErrors() {
+        assertTrue(me.print.print.PdfPasswordHelper.isPasswordException(new SecurityException("password required")));
+        assertTrue(me.print.print.PdfPasswordHelper.isPasswordException(new RuntimeException("Incorrect Password")));
+        assertFalse(me.print.print.PdfPasswordHelper.isPasswordException(new RuntimeException("File not found")));
+        assertFalse(me.print.print.PdfPasswordHelper.isPasswordException(null));
+    }
 }

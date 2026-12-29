@@ -11,9 +11,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.text.InputType;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -25,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -34,11 +37,13 @@ import me.print.model.PrinterInfo;
 import me.print.net.IppClient;
 import me.print.net.LocalPrefs;
 import me.print.net.PrinterWifiHelper;
+import me.print.print.PdfPasswordHelper;
 import me.print.print.PrintHelper;
 import me.print.ui.PrintCanvasView;
 
 public class PrintActivity extends AppCompatActivity {
     private Uri fileUri;
+    private File tempUnlockedPdf;
     private boolean isPdf = false;
     private PrinterInfo printer;
     private Bitmap loadedBitmap;
@@ -396,9 +401,108 @@ public class PrintActivity extends AppCompatActivity {
                     });
                 }
             } catch (Exception e) {
-                mainHandler.post(() -> txtPrintStatus.setText("Preview error: " + e.getMessage()));
+                if (PdfPasswordHelper.isPasswordException(e)) {
+                    mainHandler.post(() -> showPdfPasswordDialog(null));
+                } else {
+                    mainHandler.post(() -> txtPrintStatus.setText("Preview error: " + e.getMessage()));
+                }
             }
         });
+    }
+
+    private void showPdfPasswordDialog(String errorMessage) {
+        if (isFinishing() || isDestroyed()) return;
+
+        int padH = (int) (20 * getResources().getDisplayMetrics().density);
+        int padV = (int) (8 * getResources().getDisplayMetrics().density);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(padH, padV, padH, 0);
+
+        final EditText input = new EditText(this);
+        input.setHint("Enter password");
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        container.addView(input);
+
+        final CheckBox showPwd = new CheckBox(this);
+        showPwd.setText("Show password");
+        showPwd.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            int pos = input.getSelectionEnd();
+            if (isChecked) {
+                input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+            } else {
+                input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            }
+            if (pos >= 0) input.setSelection(Math.min(pos, input.getText().length()));
+        });
+        container.addView(showPwd);
+
+        String message = errorMessage != null
+                ? errorMessage
+                : "This PDF is locked (e.g., Aadhaar card). Enter the password to open and print it.";
+
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("Password Required")
+                .setMessage(message)
+                .setView(container)
+                .setCancelable(false)
+                .setNegativeButton("Cancel", (d, w) -> finish())
+                .setPositiveButton("Open", null)
+                .create();
+
+        dialog.setOnShowListener(d -> {
+            Button openBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            openBtn.setOnClickListener(v -> {
+                String pwd = input.getText() == null ? "" : input.getText().toString();
+                if (pwd.isEmpty()) {
+                    input.setError("Please enter the password");
+                    return;
+                }
+                openBtn.setEnabled(false);
+                txtPrintStatus.setText("Unlocking PDF...");
+                executor.execute(() -> {
+                    try {
+                        File unlocked = PdfPasswordHelper.unlockToTempFile(this, fileUri, pwd);
+                        File oldTemp = tempUnlockedPdf;
+                        tempUnlockedPdf = unlocked;
+                        PdfPasswordHelper.deleteQuietly(oldTemp);
+                        fileUri = Uri.fromFile(unlocked);
+                        rangeInitialized = false;
+                        mainHandler.post(() -> {
+                            if (dialog.isShowing()) {
+                                try { dialog.dismiss(); } catch (Exception ignored) {}
+                            }
+                            txtPrintStatus.setText("PDF unlocked");
+                            renderPdfPreviewPage(0);
+                        });
+                    } catch (PdfPasswordHelper.WrongPasswordException wp) {
+                        mainHandler.post(() -> {
+                            if (dialog.isShowing()) {
+                                try { dialog.dismiss(); } catch (Exception ignored) {}
+                            }
+                            txtPrintStatus.setText("");
+                            showPdfPasswordDialog("Incorrect password. Please try again.");
+                        });
+                    } catch (Exception ex) {
+                        mainHandler.post(() -> {
+                            if (dialog.isShowing()) {
+                                try { dialog.dismiss(); } catch (Exception ignored) {}
+                            }
+                            txtPrintStatus.setText("Could not unlock PDF");
+                            new MaterialAlertDialogBuilder(this)
+                                    .setTitle("Could Not Open PDF")
+                                    .setMessage("Unable to unlock this PDF file. Please check the file and try again.")
+                                    .setPositiveButton("Retry", (d2, w2) -> showPdfPasswordDialog(null))
+                                    .setNegativeButton("Close", (d2, w2) -> finish())
+                                    .show();
+                        });
+                    }
+                });
+            });
+        });
+
+        dialog.show();
     }
 
     private String resolveActivePageRange(int totalPages) {
@@ -916,6 +1020,8 @@ public class PrintActivity extends AppCompatActivity {
         super.onDestroy();
         executor.shutdownNow();
         cancelExecutor.shutdownNow();
+        PdfPasswordHelper.deleteQuietly(tempUnlockedPdf);
+        tempUnlockedPdf = null;
         for (Bitmap t : thumbCache) {
             if (t != null && !t.isRecycled()) t.recycle();
         }
