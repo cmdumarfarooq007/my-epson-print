@@ -3,6 +3,8 @@ package me.print.net;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -154,6 +156,215 @@ public class IppClient {
     public static PrintResult printJob(PrinterInfo printer, byte[] documentBytes, PrintOptions opts,
                                        UploadProgress progress, AtomicBoolean cancelled) {
         return printJobWithRetry(printer, documentBytes, opts, 0, progress, cancelled);
+    }
+
+    public static PrintResult printJobFile(PrinterInfo printer, File documentFile, PrintOptions opts,
+                                           UploadProgress progress, AtomicBoolean cancelled) {
+        return printJobFileWithRetry(printer, documentFile, opts, 0, progress, cancelled);
+    }
+
+    private static byte[] buildPrintJobHeader(PrinterInfo printer, PrintOptions opts) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(512);
+        DataOutputStream out = new DataOutputStream(buf);
+        out.writeByte(2);
+        out.writeByte(0);
+        out.writeShort(IPP_OP_PRINT_JOB);
+        out.writeInt(2);
+
+        out.writeByte(TAG_OPERATION);
+        writeStringAttr(out, VAL_CHARSET, "attributes-charset", "utf-8");
+        writeStringAttr(out, VAL_NATURAL_LANG, "attributes-natural-language", "en");
+        writeStringAttr(out, VAL_URI, "printer-uri", printer.getIppUri());
+        writeStringAttr(out, VAL_NAME_NO_LANG, "requesting-user-name", "MyEpsonPrint");
+        writeStringAttr(out, VAL_NAME_NO_LANG, "job-name", opts.jobName);
+        writeStringAttr(out, VAL_MIME, "document-format", opts.documentFormat);
+
+        out.writeByte(TAG_JOB);
+        writeIntAttr(out, VAL_INTEGER, "copies", Math.max(1, opts.copies));
+        if (opts.media != null && !opts.media.isEmpty()) {
+            writeStringAttr(out, VAL_KEYWORD, "media", opts.media);
+        }
+        if (opts.sides != null && !opts.sides.isEmpty()) {
+            writeStringAttr(out, VAL_KEYWORD, "sides", opts.sides);
+        }
+        if (opts.colorMode != null && !opts.colorMode.isEmpty()) {
+            writeStringAttr(out, VAL_KEYWORD, "print-color-mode", opts.colorMode);
+        }
+        if (opts.mediaSource != null && !opts.mediaSource.isEmpty() && !"auto".equals(opts.mediaSource)) {
+            writeStringAttr(out, VAL_KEYWORD, "media-source", opts.mediaSource);
+        }
+        if (opts.mediaType != null && !opts.mediaType.isEmpty()) {
+            writeStringAttr(out, VAL_KEYWORD, "media-type", opts.mediaType);
+        }
+        writeIntAttr(out, VAL_ENUM, "print-quality", opts.quality);
+
+        out.writeByte(TAG_END);
+        return buf.toByteArray();
+    }
+
+    private static PrintResult printJobFileWithRetry(PrinterInfo printer, File documentFile,
+                                                     PrintOptions opts, int busyAttempt,
+                                                     UploadProgress progress, AtomicBoolean cancelled) {
+        PrintResult result = new PrintResult();
+        if (cancelled != null && cancelled.get()) {
+            result.ok = false;
+            result.message = "Canceled";
+            return result;
+        }
+        try {
+            byte[] header = buildPrintJobHeader(printer, opts);
+            byte[] response = postIppFileWithUpgrade(printer, printer.getIppHttpUrl(), header, documentFile,
+                    8000, 45000, true, progress, cancelled);
+            IppResponse parsed = parseResponse(response);
+            result.ippStatus = parsed.statusCode;
+            result.ok = parsed.statusCode < 0x0400;
+            result.jobId = parsed.firstInt("job-id", -1);
+            result.jobUri = parsed.firstString("job-uri", "");
+            String msg = parsed.firstString("status-message", "");
+
+            if (cancelled != null && cancelled.get()) {
+                result.ok = false;
+                result.message = "Canceled";
+                return result;
+            }
+            if (!result.ok && parsed.statusCode == IPP_SERVER_BUSY && busyAttempt < 4) {
+                long waitMs = 2000L + (busyAttempt * 1000L);
+                long end = System.currentTimeMillis() + waitMs;
+                while (System.currentTimeMillis() < end) {
+                    if (cancelled != null && cancelled.get()) {
+                        result.ok = false;
+                        result.message = "Canceled";
+                        return result;
+                    }
+                    try { Thread.sleep(150); } catch (InterruptedException ignored) { break; }
+                }
+                return printJobFileWithRetry(printer, documentFile, opts, busyAttempt + 1, progress, cancelled);
+            }
+            if (!result.ok && parsed.statusCode == 0x040B &&
+                    ((opts.sides != null && !opts.sides.isEmpty())
+                            || (opts.mediaSource != null && !opts.mediaSource.isEmpty())
+                            || (opts.mediaType != null && !opts.mediaType.isEmpty()))) {
+                PrintOptions minimal = new PrintOptions();
+                minimal.jobName = opts.jobName;
+                minimal.documentFormat = opts.documentFormat;
+                minimal.copies = opts.copies;
+                minimal.media = opts.media;
+                minimal.sides = "";
+                minimal.mediaSource = "";
+                minimal.mediaType = "";
+                minimal.colorMode = opts.colorMode;
+                minimal.quality = opts.quality;
+                return printJobFileWithRetry(printer, documentFile, minimal, busyAttempt, progress, cancelled);
+            }
+            if (!result.ok && (parsed.statusCode == 0x0400 || parsed.statusCode == 0x0406)
+                    && printer.ippUseTls && busyAttempt == 0) {
+                return printJobFileWithRetry(printer, documentFile, opts, busyAttempt + 1, progress, cancelled);
+            }
+            result.message = result.ok
+                    ? (msg.isEmpty() ? "Sent to " + printer.getDisplayModel() : msg)
+                    : friendlyIppError(parsed.statusCode, msg);
+        } catch (Exception e) {
+            result.ok = false;
+            result.message = (cancelled != null && cancelled.get())
+                    ? "Canceled"
+                    : (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+        }
+        return result;
+    }
+
+    private static byte[] postIppFileWithUpgrade(PrinterInfo printer, String urlStr, byte[] header,
+                                                 File documentFile, int connectTimeout, int readTimeout,
+                                                 boolean allowUpgrade, UploadProgress progress,
+                                                 AtomicBoolean cancelled) throws IOException {
+        HttpURLConnection conn = null;
+        InputStream is = null;
+        OutputStream os = null;
+        try {
+            long totalLen = header.length + documentFile.length();
+            conn = LanHttp.openConnection(urlStr, printer.getUniqueKey());
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(connectTimeout);
+            conn.setReadTimeout(readTimeout);
+            conn.setRequestProperty("Content-Type", "application/ipp");
+            conn.setRequestProperty("Connection", "close");
+            conn.setFixedLengthStreamingMode(totalLen);
+
+            os = conn.getOutputStream();
+            os.write(header);
+            long sent = header.length;
+            byte[] chunk = new byte[16 * 1024];
+            try (FileInputStream fis = new FileInputStream(documentFile)) {
+                int n;
+                while ((n = fis.read(chunk)) != -1) {
+                    if (cancelled != null && cancelled.get()) {
+                        throw new IOException("Upload canceled by user");
+                    }
+                    os.write(chunk, 0, n);
+                    sent += n;
+                    if (progress != null && totalLen > 0) {
+                        progress.onUploadPercent((int) Math.min(100, (sent * 100L) / totalLen));
+                    }
+                }
+            }
+            os.flush();
+            os.close();
+            os = null;
+
+            int code = conn.getResponseCode();
+            if (allowUpgrade && code == 426 && urlStr.startsWith("http://")) {
+                conn.disconnect();
+                conn = null;
+                String httpsUrl = "https://" + urlStr.substring("http://".length());
+                try {
+                    byte[] res = postIppFileWithUpgrade(printer, httpsUrl, header, documentFile,
+                            connectTimeout, readTimeout, false, progress, cancelled);
+                    printer.ippUseTls = true;
+                    return res;
+                } catch (IOException tlsOnSamePort) {
+                    URL u = new URL(httpsUrl);
+                    if (u.getPort() != 443) {
+                        String altUrl = "https://" + u.getHost() + ":443" + u.getFile();
+                        byte[] res = postIppFileWithUpgrade(printer, altUrl, header, documentFile,
+                                connectTimeout, readTimeout, false, progress, cancelled);
+                        printer.ippUseTls = true;
+                        printer.ippPort = 443;
+                        return res;
+                    }
+                    throw tlsOnSamePort;
+                }
+            }
+            if (allowUpgrade && (code == 301 || code == 302 || code == 307 || code == 308)) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                conn = null;
+                if (loc != null && !loc.isEmpty()) {
+                    if (!LanHttp.isSameHostRedirect(urlStr, loc)) {
+                        throw new IOException("Blocked redirect to different host: " + loc);
+                    }
+                    URL resolved = new URL(new URL(urlStr), loc);
+                    byte[] res = postIppFileWithUpgrade(printer, resolved.toString(), header, documentFile,
+                            connectTimeout, readTimeout, false, progress, cancelled);
+                    printer.ippUseTls = "https".equalsIgnoreCase(resolved.getProtocol());
+                    if (resolved.getPort() > 0) printer.ippPort = resolved.getPort();
+                    return res;
+                }
+            }
+            if (code >= 400) {
+                throw new IOException("HTTP " + code + " from printer");
+            }
+            is = conn.getInputStream();
+            ByteArrayOutputStream resp = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = is.read(buf)) != -1) resp.write(buf, 0, n);
+            return resp.toByteArray();
+        } finally {
+            if (os != null) try { os.close(); } catch (Exception ignored) {}
+            if (is != null) try { is.close(); } catch (Exception ignored) {}
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private static PrintResult printJobWithRetry(PrinterInfo printer, byte[] documentBytes,

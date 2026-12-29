@@ -880,15 +880,19 @@ public class PrintActivity extends AppCompatActivity {
                         setProgress.accept(18, "Encoding pages for duplex print...");
                         boolean duplex = settings.duplexIdx != 0;
                         boolean tumble = settings.duplexIdx == 2;
-                        byte[] pwgBytes = me.print.print.PwgRasterEncoder.encodePdfPages(
+                        File pwgFile = me.print.print.PwgRasterEncoder.encodePdfPagesToFile(
                                 this, pdfBytes, selectedPages, 150, settings.grayscale, duplex, tumble,
                                 (cur, tot) -> setProgress.accept(18 + (cur * 15) / tot,
                                         "Preparing page " + cur + " of " + tot + "..."),
                                 cancelled);
-                        opts.documentFormat = "image/pwg-raster";
-                        opts.sides = settings.duplexIdx == 1 ? "two-sided-long-edge"
-                                : (settings.duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");
-                        res = IppClient.printJob(targetPrinter, pwgBytes, opts, up, cancelled);
+                        try {
+                            opts.documentFormat = "image/pwg-raster";
+                            opts.sides = settings.duplexIdx == 1 ? "two-sided-long-edge"
+                                    : (settings.duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");
+                            res = IppClient.printJobFile(targetPrinter, pwgFile, opts, up, cancelled);
+                        } finally {
+                            PdfPasswordHelper.deleteQuietly(pwgFile);
+                        }
                     }
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
                         // Last-resort fallback: JPEG pages (warn before dropping duplex)
