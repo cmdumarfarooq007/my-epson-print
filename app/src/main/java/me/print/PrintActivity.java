@@ -623,11 +623,18 @@ public class PrintActivity extends AppCompatActivity {
             probePool.shutdownNow();
 
             List<PrinterInfo> availableList = new ArrayList<>();
-            List<String> availableLabels = new ArrayList<>();
             for (int i = 0; i < printers.size(); i++) {
-                if (!isAvailable[i]) continue;
-                PrinterInfo p = printers.get(i);
-                PrinterInfo.PrinterStatus st = statuses[i];
+                if (isAvailable[i]) {
+                    availableList.add(printers.get(i));
+                }
+            }
+            // If the same printer model is saved under both Router IP and Wi-Fi Direct,
+            // prefer the reachable Router IP automatically.
+            availableList = PrinterInfo.deduplicatePreferRouter(availableList);
+            List<String> availableLabels = new ArrayList<>();
+            for (PrinterInfo p : availableList) {
+                int origIdx = printers.indexOf(p);
+                PrinterInfo.PrinterStatus st = origIdx >= 0 ? statuses[origIdx] : null;
                 String modelShort = p.getDisplayModel().replace("EPSON ", "").replace(" Series", "").trim();
                 String label;
                 if (st != null && st.ok) {
@@ -638,7 +645,6 @@ public class PrintActivity extends AppCompatActivity {
                 } else {
                     label = modelShort + " — Ready / Tap to switch";
                 }
-                availableList.add(p);
                 availableLabels.add(label);
             }
 
@@ -993,6 +999,38 @@ public class PrintActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("state_pdf_page", currentPdfPage);
+        outState.putInt("state_page_from", pageFrom);
+        outState.putInt("state_page_to", pageTo);
+        outState.putBoolean("state_range_init", rangeInitialized);
+        outState.putInt("state_copies", copies);
+    }
+
+    @Override
+    protected void onRestoreInstanceState(Bundle savedInstanceState) {
+        super.onRestoreInstanceState(savedInstanceState);
+        currentPdfPage = savedInstanceState.getInt("state_pdf_page", currentPdfPage);
+        pageFrom = savedInstanceState.getInt("state_page_from", pageFrom);
+        pageTo = savedInstanceState.getInt("state_page_to", pageTo);
+        rangeInitialized = savedInstanceState.getBoolean("state_range_init", rangeInitialized);
+        copies = savedInstanceState.getInt("state_copies", copies);
+        if (isPdf && fileUri != null) {
+            renderPdfPreviewPage(currentPdfPage);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && (intent.getData() != null || intent.getStringExtra("uri") != null)) {
+            recreate();
+        }
     }
 
     @Override

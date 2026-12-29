@@ -140,14 +140,24 @@ public class LocalPrefs {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         List<PrinterInfo> list = new ArrayList<>();
         String json = sp.getString(KEY_PRINTERS_JSON, null);
+        boolean migratedPlaintext = false;
         if (json != null && !json.isEmpty()) {
             try {
                 JSONArray arr = new JSONArray(json);
                 for (int i = 0; i < arr.length(); i++) {
-                    PrinterInfo p = fromJson(arr.getJSONObject(i));
+                    JSONObject obj = arr.getJSONObject(i);
+                    String rawPwd = obj.optString("wifiPassword", "");
+                    if (!rawPwd.isEmpty() && !rawPwd.startsWith("enc:")) {
+                        migratedPlaintext = true;
+                    }
+                    PrinterInfo p = fromJson(obj);
                     if (p != null) list.add(p);
                 }
             } catch (Exception ignored) {}
+        }
+        if (migratedPlaintext && !list.isEmpty()) {
+            String active = sp.getString(KEY_ACTIVE_HOST, sp.getString(KEY_HOST, null));
+            persistListLocked(ctx, list, active);
         }
         if (list.isEmpty()) {
             String legacyHost = sp.getString(KEY_HOST, null);

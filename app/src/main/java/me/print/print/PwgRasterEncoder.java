@@ -5,10 +5,13 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.pdf.PdfRenderer;
 import android.os.ParcelFileDescriptor;
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -42,50 +45,79 @@ public class PwgRasterEncoder {
     public static byte[] encodePdfPages(Context ctx, byte[] pdfBytes, List<Integer> pageIndices,
                                         int dpi, boolean grayscale, boolean duplex, boolean tumble,
                                         PageProgress progress, AtomicBoolean cancelled) throws IOException {
+        File outFile = encodePdfPagesToFile(ctx, pdfBytes, pageIndices, dpi, grayscale, duplex, tumble, progress, cancelled);
+        try (FileInputStream fis = new FileInputStream(outFile);
+             ByteArrayOutputStream baos = new ByteArrayOutputStream((int) Math.min(outFile.length(), 4 * 1024 * 1024))) {
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                baos.write(buf, 0, n);
+            }
+            return baos.toByteArray();
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            outFile.delete();
+        }
+    }
+
+    /**
+     * Streams multi-page PWG Raster directly to a temp file to avoid OutOfMemoryError
+     * on large PDFs. Caller is responsible for deleting the returned file.
+     */
+    public static File encodePdfPagesToFile(Context ctx, byte[] pdfBytes, List<Integer> pageIndices,
+                                            int dpi, boolean grayscale, boolean duplex, boolean tumble,
+                                            PageProgress progress, AtomicBoolean cancelled) throws IOException {
         File tmp = File.createTempFile("pwg_pdf_", ".pdf", ctx.getCacheDir());
-        ByteArrayOutputStream out = new ByteArrayOutputStream(64 * 1024);
-        out.write(SYNC_RAS2);
+        File outFile = File.createTempFile("pwg_out_", ".pwg", ctx.getCacheDir());
 
         try {
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(pdfBytes);
             }
-            ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
-            PdfRenderer renderer = new PdfRenderer(pfd);
-            int totalPdfPages = renderer.getPageCount();
-            int totalSelected = pageIndices.size();
-            float scale = dpi / 72f;
+            try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(outFile), 64 * 1024)) {
+                out.write(SYNC_RAS2);
+                ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
+                PdfRenderer renderer = new PdfRenderer(pfd);
+                int totalPdfPages = renderer.getPageCount();
+                int totalSelected = pageIndices.size();
+                float scale = dpi / 72f;
 
-            for (int i = 0; i < totalSelected; i++) {
-                if (cancelled != null && cancelled.get()) {
-                    throw new IOException("Encoding canceled by user");
+                for (int i = 0; i < totalSelected; i++) {
+                    if (cancelled != null && cancelled.get()) {
+                        throw new IOException("Encoding canceled by user");
+                    }
+                    int pageIdx = pageIndices.get(i);
+                    if (pageIdx < 0 || pageIdx >= totalPdfPages) continue;
+                    if (progress != null) progress.onPage(i + 1, totalSelected);
+
+                    PdfRenderer.Page page = renderer.openPage(pageIdx);
+                    int w = Math.max(8, Math.round(page.getWidth() * scale));
+                    int h = Math.max(8, Math.round(page.getHeight() * scale));
+                    Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    bmp.eraseColor(Color.WHITE);
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                    page.close();
+
+                    writePage(out, bmp, dpi, grayscale, duplex, tumble, totalSelected, cancelled);
+                    bmp.recycle();
                 }
-                int pageIdx = pageIndices.get(i);
-                if (pageIdx < 0 || pageIdx >= totalPdfPages) continue;
-                if (progress != null) progress.onPage(i + 1, totalSelected);
 
-                PdfRenderer.Page page = renderer.openPage(pageIdx);
-                int w = Math.max(8, Math.round(page.getWidth() * scale));
-                int h = Math.max(8, Math.round(page.getHeight() * scale));
-                Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                bmp.eraseColor(Color.WHITE);
-                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
-                page.close();
-
-                writePage(out, bmp, dpi, grayscale, duplex, tumble, totalSelected, cancelled);
-                bmp.recycle();
+                renderer.close();
+                pfd.close();
+                out.flush();
             }
-
-            renderer.close();
-            pfd.close();
+            return outFile;
+        } catch (IOException | RuntimeException e) {
+            //noinspection ResultOfMethodCallIgnored
+            outFile.delete();
+            throw e;
         } finally {
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
         }
-        return out.toByteArray();
     }
 
-    private static void writePage(ByteArrayOutputStream out, Bitmap bmp, int dpi,
+    private static void writePage(OutputStream out, Bitmap bmp, int dpi,
                                   boolean grayscale, boolean duplex, boolean tumble,
                                   int totalPages, AtomicBoolean cancelled) throws IOException {
         int w = bmp.getWidth();

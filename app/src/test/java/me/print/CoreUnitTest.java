@@ -139,4 +139,22 @@ public class CoreUnitTest {
         assertFalse(me.print.print.PdfPasswordHelper.isPasswordException(new RuntimeException("File not found")));
         assertFalse(me.print.print.PdfPasswordHelper.isPasswordException(null));
     }
+
+    @Test
+    public void printerDeduplicate_prefersRouterOverWifiDirectForSameModel() {
+        PrinterInfo directL6460 = new PrinterInfo("EPSON L6460 Series", "192.168.223.1");
+        directL6460.wifiSsid = "DIRECT-RF-EPSON-L6460 Series";
+
+        PrinterInfo routerL6460 = new PrinterInfo("L6460 Series", "192.168.1.55");
+        routerL6460.wifiSsid = "";
+
+        PrinterInfo directL6390 = new PrinterInfo("EPSON L6390 Series", "192.168.223.1");
+        directL6390.wifiSsid = "DIRECT-AA-EPSON-L6390 Series";
+
+        List<PrinterInfo> deduped = PrinterInfo.deduplicatePreferRouter(
+                Arrays.asList(directL6460, routerL6460, directL6390));
+        assertEquals(2, deduped.size());
+        assertEquals("192.168.1.55", deduped.get(0).host);
+        assertEquals("192.168.223.1", deduped.get(1).host);
+    }
 }

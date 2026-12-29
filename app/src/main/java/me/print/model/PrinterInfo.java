@@ -63,6 +63,44 @@ public class PrinterInfo implements Serializable {
         return s.isEmpty() ? h : (h + "|" + s);
     }
 
+    /**
+     * Normalizes model name (e.g. "EPSON L6460 Series" -> "l6460") so Router and
+     * Wi-Fi Direct entries for the same physical printer can be deduplicated.
+     */
+    public String normalizedModelKey() {
+        String raw = name == null ? "" : name.toLowerCase();
+        raw = raw.replace("epson", "")
+                .replace("series", "")
+                .replace("ecotank", "")
+                .replaceAll("[^a-z0-9]", "");
+        return raw.isEmpty() ? getUniqueKey() : raw;
+    }
+
+    /**
+     * When both a Router IP entry (empty wifiSsid) and a Wi-Fi Direct entry exist
+     * for the same physical printer model, keeps the Router IP entry automatically.
+     */
+    public static List<PrinterInfo> deduplicatePreferRouter(List<PrinterInfo> printers) {
+        List<PrinterInfo> result = new ArrayList<>();
+        java.util.Map<String, Integer> modelToIdx = new java.util.LinkedHashMap<>();
+        for (PrinterInfo p : printers) {
+            String key = p.normalizedModelKey();
+            boolean isRouter = (p.wifiSsid == null || p.wifiSsid.trim().isEmpty());
+            Integer existingIdx = modelToIdx.get(key);
+            if (existingIdx == null) {
+                modelToIdx.put(key, result.size());
+                result.add(p);
+            } else {
+                PrinterInfo existing = result.get(existingIdx);
+                boolean existingIsRouter = (existing.wifiSsid == null || existing.wifiSsid.trim().isEmpty());
+                if (isRouter && !existingIsRouter) {
+                    result.set(existingIdx, p);
+                }
+            }
+        }
+        return result;
+    }
+
     public boolean isKnownEcoTank() {
         String lower = (name == null ? "" : name).toLowerCase();
         return lower.contains("l6460") || lower.contains("l6390") || lower.contains("epson");
