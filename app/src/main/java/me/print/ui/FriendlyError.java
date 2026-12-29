@@ -42,7 +42,7 @@ public class FriendlyError {
         if (lower.contains("0x40a") || lower.contains("format not supported")) {
             return new Described(
                     "Cannot Print Directly",
-                    "This printer prefers a different file format. Tap Use System Print to print cleanly through Android.",
+                    "This printer did not accept this file format. Please check the printer connection and try again.",
                     r);
         }
         if (lower.contains("0x40b") || lower.contains("option not supported")) {

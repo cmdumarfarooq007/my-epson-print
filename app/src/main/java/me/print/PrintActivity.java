@@ -559,16 +559,7 @@ public class PrintActivity extends AppCompatActivity {
     }
 
     private void showPrinterErrorDialog(IppClient.PrintResult res) {
-        if (res.ippStatus == 0x0507) {
-            me.print.ui.FriendlyError.show(this, res.message, "Retry", this::executePrint);
-        } else if (res.ippStatus == 0x040A) {
-            me.print.ui.FriendlyError.show(this, res.message, "Use System Print", () -> {
-                settings.useSystemPrint = true;
-                executePrint();
-            });
-        } else {
-            me.print.ui.FriendlyError.show(this, res.message, "Retry", this::executePrint);
-        }
+        me.print.ui.FriendlyError.show(this, res.message, "Retry", this::executePrint);
     }
 
     private void executePrint() {
@@ -585,9 +576,8 @@ public class PrintActivity extends AppCompatActivity {
         if (saved.isEmpty()) {
             new MaterialAlertDialogBuilder(this)
                     .setTitle("Printer Is Not Selected")
-                    .setMessage("Add a printer on the Home screen, or print using Android Print Service.")
-                    .setPositiveButton("Use System Print", (d, w) -> runSystemPrint())
-                    .setNegativeButton("Close", null)
+                    .setMessage("Please add or select a printer on the Home screen first.")
+                    .setPositiveButton("OK", null)
                     .show();
             return;
         }
@@ -678,7 +668,6 @@ public class PrintActivity extends AppCompatActivity {
                 new MaterialAlertDialogBuilder(this)
                         .setTitle(availableList.size() > 1 ? "Choose Printer" : "Select Printer")
                         .setAdapter(adapter, (d, which) -> dispatchToPrinter(showPrinters.get(which)))
-                        .setNeutralButton("System Print", (d, w) -> runSystemPrint())
                         .setNegativeButton("Cancel", null)
                         .show();
             });

@@ -256,8 +256,7 @@ public class StatusActivity extends AppCompatActivity {
                     if (finalRes.ok) {
                         Toast.makeText(this, "Nozzle check sent!", Toast.LENGTH_SHORT).show();
                     } else {
-                        Toast.makeText(this, "Direct IPP failed (" + finalRes.message + "), opening system print...", Toast.LENGTH_LONG).show();
-                        PrintHelper.printViaAndroidManager(this, "Nozzle Check", pdf, PrintHelper.PAPER_A4, 1);
+                        me.print.ui.FriendlyError.show(this, finalRes.message, "Retry", this::printNozzleCheck);
                     }
                 });
             } catch (Exception e) {
