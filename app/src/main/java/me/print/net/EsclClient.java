@@ -76,7 +76,7 @@ public class EsclClient {
         int bestDiff = Math.abs(best - requestedDpi);
         for (int dpi : supported) {
             int diff = Math.abs(dpi - requestedDpi);
-            if (diff < bestDiff) {
+            if (diff < bestDiff || (diff == bestDiff && dpi > best)) {
                 best = dpi;
                 bestDiff = diff;
             }
