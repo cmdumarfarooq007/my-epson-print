@@ -112,9 +112,10 @@ public class StatusActivity extends AppCompatActivity {
             mainHandler.post(() -> {
                 if (isFinishing()) return;
                 if (!st.ok) {
-                    txtStatusState.setText("Offline");
+                    me.print.ui.FriendlyError.Described d = me.print.ui.FriendlyError.describe(st.errorMessage);
+                    txtStatusState.setText(d.title);
                     txtStatusState.setTextColor(Color.parseColor("#C5221F"));
-                    txtStatusReasons.setText(st.errorMessage != null ? st.errorMessage : "Cannot reach printer.");
+                    txtStatusReasons.setText(d.message);
                     layoutInkBars.removeAllViews();
                     layoutMaintBox.removeAllViews();
                     return;

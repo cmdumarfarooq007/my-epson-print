@@ -455,31 +455,16 @@ public class PrintActivity extends AppCompatActivity {
     }
 
     private void showPrinterErrorDialog(IppClient.PrintResult res) {
-        String title;
-        String advice;
         if (res.ippStatus == 0x0507) {
-            title = "Printer Busy";
-            advice = "The printer is currently printing or processing another job. Wait until it finishes, then try again.";
+            me.print.ui.FriendlyError.show(this, res.message, "Retry", this::executePrint);
         } else if (res.ippStatus == 0x040A) {
-            title = "Unsupported Format";
-            advice = "This printer rejected the document format over Wi-Fi IPP. You can print using Android Print Service instead.";
-        } else if (res.ippStatus == 0x040B) {
-            title = "Invalid Print Option";
-            advice = "One of the selected options (e.g. Media Type or 2-Sided) is not supported by this model.";
+            me.print.ui.FriendlyError.show(this, res.message, "Use System Print", () -> {
+                settings.useSystemPrint = true;
+                executePrint();
+            });
         } else {
-            title = "Communication Error";
-            advice = "Could not complete the print job. Check that the printer is turned on and connected to the same Wi-Fi network.";
+            me.print.ui.FriendlyError.show(this, res.message, "Retry", this::executePrint);
         }
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(title)
-                .setMessage(res.message + "\n\n" + advice)
-                .setPositiveButton("Use System Print", (d, w) -> {
-                    settings.useSystemPrint = true;
-                    executePrint();
-                })
-                .setNeutralButton("Retry", (d, w) -> executePrint())
-                .setNegativeButton("Close", null)
-                .show();
     }
 
     private void executePrint() {
@@ -549,17 +534,18 @@ public class PrintActivity extends AppCompatActivity {
                 if (!isAvailable[i]) continue;
                 PrinterInfo p = printers.get(i);
                 PrinterInfo.PrinterStatus st = statuses[i];
+                String modelShort = p.getDisplayModel().replace("EPSON ", "").replace(" Series", "").trim();
                 String label;
                 if (st != null && st.ok) {
-                    if (st.stateCode == 3) label = "● Free (Ready)";
-                    else if (st.stateCode == 4) label = "● Busy (Printing)";
-                    else if (st.stateCode == 5) label = "● Attention Needed";
-                    else label = "● Online";
+                    if (st.stateCode == 3) label = modelShort + " — Ready";
+                    else if (st.stateCode == 4) label = modelShort + " — Busy";
+                    else if (st.stateCode == 5) label = modelShort + " — Check Printer";
+                    else label = modelShort + " — Ready";
                 } else {
-                    label = "● Powered On (Tap to switch Wi-Fi)";
+                    label = modelShort + " — Ready / Tap to switch";
                 }
                 availableList.add(p);
-                availableLabels.add(p.getDisplayModel() + " (" + p.host + ")\n" + label);
+                availableLabels.add(label);
             }
 
             mainHandler.post(() -> {
@@ -586,7 +572,7 @@ public class PrintActivity extends AppCompatActivity {
                         this, android.R.layout.simple_list_item_1, showLabels);
 
                 new MaterialAlertDialogBuilder(this)
-                        .setTitle(availableList.size() > 1 ? "Both Printers On — Choose One" : "Choose Printer to Print")
+                        .setTitle(availableList.size() > 1 ? "Choose Printer" : "Select Printer")
                         .setAdapter(adapter, (d, which) -> dispatchToPrinter(showPrinters.get(which)))
                         .setNeutralButton("System Print", (d, w) -> runSystemPrint())
                         .setNegativeButton("Cancel", null)

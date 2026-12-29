@@ -205,11 +205,9 @@ public class ScanActivity extends AppCompatActivity {
                 mainHandler.post(() -> {
                     btnStartScan.setEnabled(true);
                     layoutScanProgress.setVisibility(View.GONE);
-                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                            .setTitle("Scan Failed")
-                            .setMessage(e.getMessage() != null ? e.getMessage() : "Unknown scan error")
-                            .setPositiveButton("OK", null)
-                            .show();
+                    me.print.ui.FriendlyError.show(this,
+                            e.getMessage() != null ? e.getMessage() : "Scan error",
+                            "Retry", this::startScan);
                 });
             }
         });

@@ -47,7 +47,41 @@ public class EsclClient {
         public boolean workingTls = false;
         public List<String> documentFormats = new ArrayList<>();
         public List<String> colorModes = new ArrayList<>();
+        public List<Integer> discreteResolutions = new ArrayList<>();
         public String error = null;
+    }
+
+    /**
+     * Picks requested option if advertised by scanner, otherwise falls back to preferred default or first supported.
+     */
+    public static String chooseBestOption(String requested, List<String> supported, String fallback) {
+        if (supported == null || supported.isEmpty()) {
+            return requested != null ? requested : fallback;
+        }
+        for (String s : supported) {
+            if (s.equalsIgnoreCase(requested)) return s;
+        }
+        for (String s : supported) {
+            if (s.equalsIgnoreCase(fallback)) return s;
+        }
+        return supported.get(0);
+    }
+
+    /**
+     * Picks the nearest DPI advertised by the scanner's DiscreteResolutions list.
+     */
+    public static int chooseNearestDpi(int requestedDpi, List<Integer> supported) {
+        if (supported == null || supported.isEmpty()) return requestedDpi;
+        int best = supported.get(0);
+        int bestDiff = Math.abs(best - requestedDpi);
+        for (int dpi : supported) {
+            int diff = Math.abs(dpi - requestedDpi);
+            if (diff < bestDiff) {
+                best = dpi;
+                bestDiff = diff;
+            }
+        }
+        return best;
     }
 
     private static String buildScanXml(String version, boolean includeRegions, boolean includeIntent,
@@ -158,19 +192,24 @@ public class EsclClient {
         if (caps.maxWidth > 0) width = Math.min(width, caps.maxWidth);
         if (caps.maxHeight > 0) height = Math.min(height, caps.maxHeight);
         String ver = (caps.version != null && !caps.version.isEmpty()) ? caps.version : "2.63";
+        String bestFormat = chooseBestOption(opts.format, caps.documentFormats, "image/jpeg");
+        String bestColor = chooseBestOption(opts.colorMode, caps.colorModes, "RGB24");
+        int bestDpi = chooseNearestDpi(opts.resolutionDpi, caps.discreteResolutions);
 
         // Build progressively simpler eSCL payloads so Epson L6390/L6460 firmware accepts at least one
         String[] payloads = new String[]{
-                // 1. Standard eSCL with advertised version + ScanRegions + Intent
-                buildScanXml(ver, true, true, width, height, opts.inputSource, opts.colorMode, opts.resolutionDpi, opts.format),
+                // 1. Negotiated from /ScannerCapabilities (advertised Version, Format, ColorMode, DPI)
+                buildScanXml(ver, true, true, width, height, opts.inputSource, bestColor, bestDpi, bestFormat),
                 // 2. eSCL 2.0 with ScanRegions, NO Intent
-                buildScanXml("2.0", true, false, width, height, opts.inputSource, opts.colorMode, opts.resolutionDpi, opts.format),
-                // 3. eSCL 2.0 minimal, NO ScanRegions, requested format
-                buildScanXml("2.0", false, false, width, height, opts.inputSource, opts.colorMode, opts.resolutionDpi, opts.format),
-                // 4. Baseline safe: eSCL 2.63, RGB24, 300 DPI, image/jpeg
-                buildScanXml("2.63", true, false, width, height, opts.inputSource, "RGB24", 300, "image/jpeg"),
-                // 5. Ultra-minimal: eSCL 2.0, RGB24, 150 DPI, image/jpeg (no regions)
-                buildScanXml("2.0", false, false, width, height, opts.inputSource, "RGB24", 150, "image/jpeg")
+                buildScanXml("2.0", true, false, width, height, opts.inputSource, bestColor, bestDpi, bestFormat),
+                // 3. eSCL 2.0 minimal, NO ScanRegions, negotiated format
+                buildScanXml("2.0", false, false, width, height, opts.inputSource, bestColor, bestDpi, bestFormat),
+                // 4. Baseline safe: eSCL 2.63, RGB24, nearest 300 DPI, image/jpeg
+                buildScanXml("2.63", true, false, width, height, opts.inputSource, "RGB24",
+                        chooseNearestDpi(300, caps.discreteResolutions), "image/jpeg"),
+                // 5. Ultra-minimal: eSCL 2.0, RGB24, nearest 150 DPI, image/jpeg (no regions)
+                buildScanXml("2.0", false, false, width, height, opts.inputSource, "RGB24",
+                        chooseNearestDpi(150, caps.discreteResolutions), "image/jpeg")
         };
 
         PostResult pr = null;
@@ -309,6 +348,7 @@ public class EsclClient {
         sb.append("Platen: ").append(caps.hasPlaten).append(" | ADF: ").append(caps.hasAdf).append("\n");
         sb.append("Formats: ").append(caps.documentFormats).append("\n");
         sb.append("ColorModes: ").append(caps.colorModes).append("\n");
+        sb.append("DPIs: ").append(caps.discreteResolutions).append("\n");
         sb.append("ScannerStatus: ").append(readScannerState(printer, base)).append("\n");
         return sb.toString();
     }
@@ -502,6 +542,13 @@ public class EsclClient {
                             caps.documentFormats.add(val);
                         } else if ("ColorMode".equalsIgnoreCase(currentTag) && !caps.colorModes.contains(val)) {
                             caps.colorModes.add(val);
+                        } else if ("XResolution".equalsIgnoreCase(currentTag)) {
+                            try {
+                                int dpi = Integer.parseInt(val);
+                                if (dpi > 0 && !caps.discreteResolutions.contains(dpi)) {
+                                    caps.discreteResolutions.add(dpi);
+                                }
+                            } catch (Exception ignored) {}
                         }
                     }
                 } else if (ev == XmlPullParser.END_TAG) {

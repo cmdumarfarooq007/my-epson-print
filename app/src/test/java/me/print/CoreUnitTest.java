@@ -100,4 +100,35 @@ public class CoreUnitTest {
         assertEquals("EPSON L6460 Series",
                 me.print.net.PrinterWifiHelper.extractModelFromDirectSsid("DIRECT-RF-EPSON-L6460 Series"));
     }
+
+    @Test
+    public void esclCapabilitySelection_picksAdvertisedOptionsAndNearestDpi() {
+        List<String> formats = Arrays.asList("image/jpeg", "application/octet-stream");
+        assertEquals("image/jpeg", me.print.net.EsclClient.chooseBestOption("application/pdf", formats, "image/jpeg"));
+        assertEquals("image/jpeg", me.print.net.EsclClient.chooseBestOption("image/jpeg", formats, "application/pdf"));
+
+        List<String> colors = Arrays.asList("RGB24", "Grayscale8");
+        assertEquals("RGB24", me.print.net.EsclClient.chooseBestOption("BlackAndWhite1", colors, "RGB24"));
+        assertEquals("Grayscale8", me.print.net.EsclClient.chooseBestOption("grayscale8", colors, "RGB24"));
+
+        List<Integer> dpis = Arrays.asList(100, 200, 300, 600);
+        assertEquals(200, me.print.net.EsclClient.chooseNearestDpi(150, dpis));
+        assertEquals(300, me.print.net.EsclClient.chooseNearestDpi(300, dpis));
+        assertEquals(600, me.print.net.EsclClient.chooseNearestDpi(1200, dpis));
+    }
+
+    @Test
+    public void friendlyError_hidesRawCodesFromTitle() {
+        me.print.ui.FriendlyError.Described busy = me.print.ui.FriendlyError.describe("Scanner returned HTTP 409");
+        assertEquals("Printer Is Busy", busy.title);
+        assertFalse(busy.message.contains("409"));
+
+        me.print.ui.FriendlyError.Described fmt = me.print.ui.FriendlyError.describe("IPP error 0x40a");
+        assertEquals("Cannot Print Directly", fmt.title);
+        assertFalse(fmt.message.contains("0x40a"));
+
+        me.print.ui.FriendlyError.Described cert = me.print.ui.FriendlyError.describe("Certificate mismatch for 192.168.223.1");
+        assertEquals("Printer Security Update Needed", cert.title);
+        assertTrue(cert.rawDetails.contains("Certificate mismatch"));
+    }
 }
