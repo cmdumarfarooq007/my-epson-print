@@ -51,16 +51,50 @@ public class PrinterWifiHelper {
         return result;
     }
 
+    public static boolean hasLocationPermission(Context ctx) {
+        return androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx, android.Manifest.permission.ACCESS_FINE_LOCATION)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    public static boolean isLocationEnabled(Context ctx) {
+        try {
+            android.location.LocationManager lm = (android.location.LocationManager)
+                    ctx.getApplicationContext().getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) return false;
+            return lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)
+                    || lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static void startWifiScan(Context ctx) {
+        try {
+            WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && wm.isWifiEnabled()) {
+                wm.startScan();
+            }
+        } catch (Exception ignored) {}
+    }
+
     /**
      * Returns original-case SSIDs for nearby Epson Wi-Fi Direct printers (e.g. DIRECT-RF-EPSON-L6460 Series).
+     * Reads cached scan results immediately without forcing a redundant scan trigger.
      */
     public static java.util.List<String> getVisibleEpsonDirectSsids(Context ctx) {
+        return getVisibleEpsonDirectSsids(ctx, true);
+    }
+
+    public static java.util.List<String> getVisibleEpsonDirectSsids(Context ctx, boolean triggerScan) {
         java.util.List<String> result = new java.util.ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         try {
             WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             if (wm == null || !wm.isWifiEnabled()) return result;
-            try { wm.startScan(); } catch (Exception ignored) {}
+            if (triggerScan) {
+                try { wm.startScan(); } catch (Exception ignored) {}
+            }
             java.util.List<android.net.wifi.ScanResult> scans = wm.getScanResults();
             if (scans != null) {
                 for (android.net.wifi.ScanResult sr : scans) {

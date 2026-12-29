@@ -59,17 +59,7 @@ public class MainActivity extends AppCompatActivity {
             });
 
     private void requestLocationIfNeededForWifiDirect() {
-        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
-        boolean hasWifiDirect = false;
-        for (PrinterInfo p : saved) {
-            if (p.wifiSsid != null && !p.wifiSsid.trim().isEmpty()) {
-                hasWifiDirect = true;
-                break;
-            }
-        }
-        if (hasWifiDirect && androidx.core.content.ContextCompat.checkSelfPermission(
-                this, android.Manifest.permission.ACCESS_FINE_LOCATION)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        if (!PrinterWifiHelper.hasLocationPermission(this)) {
             locationPermissionLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION);
         }
     }
