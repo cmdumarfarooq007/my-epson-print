@@ -196,6 +196,21 @@ public class PrintActivity extends AppCompatActivity {
             txtPrintStatus.setVisibility(View.GONE);
             txtThumbCount.setVisibility(View.VISIBLE);
         }
+        if (savedInstanceState != null) {
+            currentPdfPage = savedInstanceState.getInt("state_pdf_page", currentPdfPage);
+            pageFrom = savedInstanceState.getInt("state_page_from", pageFrom);
+            pageTo = savedInstanceState.getInt("state_page_to", pageTo);
+            rangeInitialized = savedInstanceState.getBoolean("state_range_init", rangeInitialized);
+            copies = savedInstanceState.getInt("state_copies", copies);
+            String unlockedPath = savedInstanceState.getString("state_unlocked_pdf_path", null);
+            if (unlockedPath != null) {
+                File restored = new File(unlockedPath);
+                if (restored.exists()) {
+                    tempUnlockedPdf = restored;
+                    fileUri = Uri.fromFile(restored);
+                }
+            }
+        }
         updatePaperBadge();
         loadPreview();
     }
@@ -1013,6 +1028,9 @@ public class PrintActivity extends AppCompatActivity {
         outState.putInt("state_page_to", pageTo);
         outState.putBoolean("state_range_init", rangeInitialized);
         outState.putInt("state_copies", copies);
+        if (tempUnlockedPdf != null && tempUnlockedPdf.exists()) {
+            outState.putString("state_unlocked_pdf_path", tempUnlockedPdf.getAbsolutePath());
+        }
     }
 
     @Override
@@ -1023,8 +1041,13 @@ public class PrintActivity extends AppCompatActivity {
         pageTo = savedInstanceState.getInt("state_page_to", pageTo);
         rangeInitialized = savedInstanceState.getBoolean("state_range_init", rangeInitialized);
         copies = savedInstanceState.getInt("state_copies", copies);
-        if (isPdf && fileUri != null) {
-            renderPdfPreviewPage(currentPdfPage);
+        String unlockedPath = savedInstanceState.getString("state_unlocked_pdf_path", null);
+        if (unlockedPath != null) {
+            File restored = new File(unlockedPath);
+            if (restored.exists()) {
+                tempUnlockedPdf = restored;
+                fileUri = Uri.fromFile(restored);
+            }
         }
     }
 
@@ -1051,8 +1074,11 @@ public class PrintActivity extends AppCompatActivity {
         super.onDestroy();
         executor.shutdownNow();
         cancelExecutor.shutdownNow();
-        PdfPasswordHelper.deleteQuietly(tempUnlockedPdf);
-        tempUnlockedPdf = null;
+        // Keep unlocked temp PDF across rotation; wipe it when leaving PrintActivity for real
+        if (!isChangingConfigurations()) {
+            PdfPasswordHelper.deleteQuietly(tempUnlockedPdf);
+            tempUnlockedPdf = null;
+        }
         for (Bitmap t : thumbCache) {
             if (t != null && !t.isRecycled()) t.recycle();
         }

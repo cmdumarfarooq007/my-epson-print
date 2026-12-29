@@ -10,8 +10,8 @@ android {
         applicationId 'me.print'
         minSdk 28
         targetSdk 34
-        versionCode 29
-        versionName '8.6.0'
+        versionCode 30
+        versionName '8.6.1'
     }
 
     signingConfigs {
