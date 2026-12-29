@@ -67,26 +67,20 @@ public class StatusActivity extends AppCompatActivity {
     }
 
     private void openPrinterPicker() {
-        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
-        if (saved.isEmpty()) {
-            Toast.makeText(this, "No saved printers yet", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String[] labels = new String[saved.size()];
-        int checked = 0;
-        for (int i = 0; i < saved.size(); i++) {
-            labels[i] = saved.get(i).getDisplayModel() + " (" + saved.get(i).host + ")";
-            if (printer != null && saved.get(i).host.equalsIgnoreCase(printer.host)) checked = i;
-        }
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Select Printer")
-                .setSingleChoiceItems(labels, checked, (dlg, which) -> {
-                    printer = saved.get(which);
-                    LocalPrefs.savePrinter(this, printer);
-                    txtStatusModel.setText(printer.getDisplayModel());
-                    dlg.dismiss();
-                    loadStatus();
-                }).show();
+        me.print.ui.PrinterPickerDialog.show(this, printer, "Printers", false, picked -> {
+            printer = picked;
+            LocalPrefs.savePrinter(this, printer);
+            txtStatusModel.setText(printer.getDisplayModel());
+            if (picked.wifiSsid != null && !picked.wifiSsid.trim().isEmpty()) {
+                PrinterWifiHelper.connect(this, picked.wifiSsid, picked.wifiPassword, new PrinterWifiHelper.Callback() {
+                    @Override public void onConnected() { if (!isFinishing()) loadStatus(); }
+                    @Override public void onUnavailable(String reason) { if (!isFinishing()) loadStatus(); }
+                });
+            } else {
+                PrinterWifiHelper.release(this);
+                loadStatus();
+            }
+        });
     }
 
     private void loadStatus() {

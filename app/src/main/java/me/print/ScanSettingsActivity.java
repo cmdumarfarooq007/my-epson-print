@@ -53,21 +53,12 @@ public class ScanSettingsActivity extends AppCompatActivity {
         list.removeAllViews();
 
         // 1. Scanner
-        addRow("Scanner", printer != null ? printer.getDisplayModel() : "Not Selected", v -> {
-            List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
-            if (saved.isEmpty()) return;
-            String[] names = new String[saved.size()];
-            int checked = 0;
-            for (int i = 0; i < saved.size(); i++) {
-                names[i] = saved.get(i).getDisplayModel() + " (" + saved.get(i).host + ")";
-                if (printer != null && saved.get(i).host.equalsIgnoreCase(printer.host)) checked = i;
-            }
-            me.print.ui.BoxPickerDialog.show(this, "Scanner", names, checked, which -> {
-                printer = saved.get(which);
-                LocalPrefs.savePrinter(this, printer);
-                renderRows();
-            });
-        });
+        addRow("Scanner", printer != null ? printer.getDisplayModel() : "Not Selected", v ->
+                me.print.ui.PrinterPickerDialog.show(this, printer, "Scanner", false, picked -> {
+                    printer = picked;
+                    LocalPrefs.savePrinter(this, printer);
+                    renderRows();
+                }));
 
         addGap();
 

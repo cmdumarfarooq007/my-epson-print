@@ -212,126 +212,27 @@ public class PrintSettingsActivity extends AppCompatActivity {
     }
 
     private void openPrinterPicker() {
-        List<PrinterInfo> combined = new ArrayList<>(LocalPrefs.loadAllPrinters(this));
-        // Also merge nearby DIRECT-*-EPSON* Wi-Fi Direct SSIDs right into Print Settings -> Printer picker
-        List<String> nearbyDirect = PrinterWifiHelper.getVisibleEpsonDirectSsids(this);
-        java.util.Set<String> visibleLower = PrinterWifiHelper.getVisibleSsids(this);
-        for (String ssid : nearbyDirect) {
-            boolean exists = false;
-            for (PrinterInfo existing : combined) {
-                if (existing.wifiSsid != null && existing.wifiSsid.equalsIgnoreCase(ssid)) {
-                    exists = true;
-                    break;
-                }
-            }
-            if (!exists) {
-                PrinterInfo dp = new PrinterInfo(PrinterWifiHelper.extractModelFromDirectSsid(ssid), "192.168.223.1");
-                dp.wifiSsid = ssid;
-                dp.supportsPrint = true;
-                dp.supportsScan = true;
-                dp.isSaved = false;
-                combined.add(dp);
-            }
-        }
-        if (combined.isEmpty()) {
-            Toast.makeText(this, "No printers found. Add one from the Home screen.", Toast.LENGTH_LONG).show();
-            return;
-        }
-        List<String> rows = new ArrayList<>();
-        for (PrinterInfo p : combined) {
-            String active = (printer != null && p.getUniqueKey().equals(printer.getUniqueKey()))
-                    ? " [Active]" : (p.isSaved ? "" : " [Wi-Fi Direct]");
-            String sub = (p.wifiSsid != null && !p.wifiSsid.isEmpty())
-                    ? (p.host + " · " + p.wifiSsid)
-                    : p.host;
-            rows.add(p.getDisplayModel() + active + "\n" + sub + " · Checking status...");
-        }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, rows);
-
-        AlertDialog dlg = new MaterialAlertDialogBuilder(this)
-                .setTitle("Select Printer")
-                .setAdapter(adapter, (d, which) -> {
-                    PrinterInfo chosen = combined.get(which);
-                    printer = chosen;
-                    LocalPrefs.savePrinter(this, chosen);
-                    if (chosen.wifiSsid != null && !chosen.wifiSsid.trim().isEmpty()) {
-                        PrinterWifiHelper.connect(this, chosen.wifiSsid, chosen.wifiPassword, new PrinterWifiHelper.Callback() {
-                            @Override public void onConnected() {
-                                if (!isFinishing()) {
-                                    Toast.makeText(PrintSettingsActivity.this, "Connected to " + chosen.getDisplayModel(), Toast.LENGTH_SHORT).show();
-                                }
-                            }
-                            @Override public void onUnavailable(String reason) {
-                                if (!isFinishing()) {
-                                    Toast.makeText(PrintSettingsActivity.this, reason, Toast.LENGTH_LONG).show();
-                                }
-                            }
-                        });
-                    } else {
-                        PrinterWifiHelper.release(this);
-                    }
-                    renderRows();
-                })
-                .setNegativeButton("Close", null)
-                .create();
-        dlg.show();
-
-        // Also run mDNS discovery briefly to append any router printers not yet saved
-        me.print.net.PrinterDiscovery mdns = new me.print.net.PrinterDiscovery(this);
-        mdns.start(4500, new me.print.net.PrinterDiscovery.Callback() {
-            @Override
-            public void onUpdate(List<PrinterInfo> printers) {
-                if (isFinishing() || !dlg.isShowing()) return;
-                for (PrinterInfo np : printers) {
-                    boolean exists = false;
-                    for (PrinterInfo ex : combined) {
-                        if (ex.host.equalsIgnoreCase(np.host) &&
-                                (ex.wifiSsid == null || ex.wifiSsid.isEmpty())) {
-                            exists = true;
-                            break;
+        me.print.ui.PrinterPickerDialog.show(this, printer, "Printers", false, chosen -> {
+            printer = chosen;
+            LocalPrefs.savePrinter(this, chosen);
+            if (chosen.wifiSsid != null && !chosen.wifiSsid.trim().isEmpty()) {
+                PrinterWifiHelper.connect(this, chosen.wifiSsid, chosen.wifiPassword, new PrinterWifiHelper.Callback() {
+                    @Override public void onConnected() {
+                        if (!isFinishing()) {
+                            Toast.makeText(PrintSettingsActivity.this, "Connected to " + chosen.getDisplayModel(), Toast.LENGTH_SHORT).show();
                         }
                     }
-                    if (!exists) {
-                        combined.add(np);
-                        rows.add(np.getDisplayModel() + " [Found]\n" + np.host + " · ● Online (mDNS)");
-                        adapter.notifyDataSetChanged();
+                    @Override public void onUnavailable(String reason) {
+                        if (!isFinishing()) {
+                            Toast.makeText(PrintSettingsActivity.this, reason, Toast.LENGTH_LONG).show();
+                        }
                     }
-                }
-            }
-            @Override public void onFinished(List<PrinterInfo> printers) {}
-        });
-        dlg.setOnDismissListener(d -> mdns.stop());
-
-        ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, combined.size()));
-        for (int i = 0; i < combined.size(); i++) {
-            final int idx = i;
-            final PrinterInfo p = combined.get(i);
-            pool.execute(() -> {
-                PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(p);
-                if (st.ok) LocalPrefs.updatePrinterMetadata(this, p);
-                String statusText;
-                if (st.ok) {
-                    statusText = st.stateCode == 3 ? "● Free (Ready)"
-                            : (st.stateCode == 4 ? "● Busy (Printing)" : "● Online");
-                } else if (p.wifiSsid != null && !p.wifiSsid.isEmpty()
-                        && visibleLower.contains(p.wifiSsid.trim().toLowerCase())) {
-                    statusText = "● Nearby (Tap to connect)";
-                } else {
-                    statusText = "● Offline";
-                }
-                String active = (printer != null && p.getUniqueKey().equals(printer.getUniqueKey()))
-                        ? " [Active]" : (p.isSaved ? "" : " [Wi-Fi Direct]");
-                String sub = (p.wifiSsid != null && !p.wifiSsid.isEmpty())
-                        ? (p.host + " · " + p.wifiSsid)
-                        : p.host;
-                mainHandler.post(() -> {
-                    if (isFinishing() || !dlg.isShowing() || idx >= rows.size()) return;
-                    rows.set(idx, p.getDisplayModel() + active + "\n" + sub + " · " + statusText);
-                    adapter.notifyDataSetChanged();
                 });
-            });
-        }
-        pool.shutdown();
+            } else {
+                PrinterWifiHelper.release(this);
+            }
+            renderRows();
+        });
     }
 
     private void openPrintingRangeDialog() {

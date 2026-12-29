@@ -257,121 +257,29 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showDiscoveryDialog() {
-        List<PrinterInfo> combined = new ArrayList<>(LocalPrefs.loadAllPrinters(this));
-        List<String> labels = new ArrayList<>();
-        Runnable rebuildLabels = () -> {
-            labels.clear();
-            for (PrinterInfo p : combined) {
-                String tag = (currentPrinter != null && p.getUniqueKey().equals(currentPrinter.getUniqueKey()))
-                        ? "  [Active]" : (p.isSaved ? "  [Saved]" : "  [Found]");
-                String wifiTag = (p.wifiSsid != null && !p.wifiSsid.isEmpty())
-                        ? ("\nWi-Fi: " + p.wifiSsid) : "";
-                labels.add(p.getDisplayModel() + tag + "\n" + p.host
-                        + (p.supportsScan ? "  ·  Print + Scan" : "  ·  Print")
-                        + (p.ippUseTls ? "  ·  IPPS" : "")
-                        + wifiTag);
-            }
-            if (labels.isEmpty()) {
-                labels.add("Scanning Wi-Fi for Epson printers...");
-            }
-        };
-        rebuildLabels.run();
-
-        // Merge any nearby DIRECT-*-EPSON* Wi-Fi Direct SSIDs right into the list alongside saved & mDNS printers
-        List<String> nearbyDirect = PrinterWifiHelper.getVisibleEpsonDirectSsids(this);
-        for (String ssid : nearbyDirect) {
-            boolean exists = false;
-            for (PrinterInfo existing : combined) {
-                if (existing.wifiSsid != null && existing.wifiSsid.equalsIgnoreCase(ssid)) {
-                    exists = true;
-                    break;
-                }
-            }
-            if (!exists) {
-                PrinterInfo dp = new PrinterInfo(PrinterWifiHelper.extractModelFromDirectSsid(ssid), "192.168.223.1");
-                dp.wifiSsid = ssid;
-                dp.supportsPrint = true;
-                dp.supportsScan = true;
-                dp.isSaved = false;
-                combined.add(dp);
-            }
-        }
-        rebuildLabels.run();
-
-        View dialogView = getLayoutInflater().inflate(R.layout.dialog_printers, null);
-        android.widget.ListView listView = dialogView.findViewById(R.id.listPrinters);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_list_item_1, labels);
-        listView.setAdapter(adapter);
-
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setView(dialogView)
-                .setOnCancelListener(d -> discovery.stop())
-                .create();
-
-        listView.setOnItemClickListener((parent, view, which, id) -> {
-            if (which >= 0 && which < combined.size()) {
-                discovery.stop();
-                dialog.dismiss();
-                PrinterInfo picked = combined.get(which);
-                // If newly discovered DIRECT-*-EPSON* with no saved password, let user enter it once
-                if (!picked.isSaved && picked.wifiSsid != null && !picked.wifiSsid.isEmpty()
-                        && (picked.wifiPassword == null || picked.wifiPassword.isEmpty())) {
-                    showManualIpDialog(picked);
-                } else {
-                    selectAndConnectPrinter(picked);
-                }
-            }
-        });
-
-        dialogView.findViewById(R.id.btnDlgEnterIp).setOnClickListener(v -> {
-            discovery.stop();
-            dialog.dismiss();
-            showManualIpDialog(null);
-        });
-        dialogView.findViewById(R.id.btnDlgManage).setOnClickListener(v -> {
-            discovery.stop();
-            dialog.dismiss();
-            showManageSavedDialog();
-        });
-        dialogView.findViewById(R.id.btnDlgClose).setOnClickListener(v -> {
-            discovery.stop();
-            dialog.dismiss();
-        });
-
-        dialog.show();
-
-        discovery.start(7000, new PrinterDiscovery.Callback() {
-            @Override
-            public void onUpdate(List<PrinterInfo> printers) {
-                for (PrinterInfo np : printers) {
-                    boolean merged = false;
-                    for (int i = 0; i < combined.size(); i++) {
-                        PrinterInfo existing = combined.get(i);
-                        if (existing.host.equalsIgnoreCase(np.host)) {
-                            np.isSaved = existing.isSaved;
-                            np.wifiSsid = existing.wifiSsid;
-                            np.wifiPassword = existing.wifiPassword;
-                            combined.set(i, np);
-                            merged = true;
-                            break;
+        me.print.ui.PrinterPickerDialog.show(this, currentPrinter, "Printers", true,
+                new me.print.ui.PrinterPickerDialog.Callbacks() {
+                    @Override
+                    public void onPick(PrinterInfo picked) {
+                        // If newly discovered DIRECT-*-EPSON* with no saved password, let user enter it once
+                        if (!picked.isSaved && picked.wifiSsid != null && !picked.wifiSsid.isEmpty()
+                                && (picked.wifiPassword == null || picked.wifiPassword.isEmpty())) {
+                            showManualIpDialog(picked);
+                        } else {
+                            selectAndConnectPrinter(picked);
                         }
                     }
-                    if (!merged) combined.add(np);
-                }
-                rebuildLabels.run();
-                adapter.notifyDataSetChanged();
-            }
 
-            @Override
-            public void onFinished(List<PrinterInfo> printers) {
-                if (combined.isEmpty() && !isFinishing() && dialog.isShowing()) {
-                    labels.clear();
-                    labels.add("No printers found via mDNS.\nTap 'ENTER IP' below.");
-                    adapter.notifyDataSetChanged();
-                }
-            }
-        });
+                    @Override
+                    public void onEnterIp() {
+                        showManualIpDialog(null);
+                    }
+
+                    @Override
+                    public void onManageSaved() {
+                        showManageSavedDialog();
+                    }
+                });
     }
 
     private void showManageSavedDialog() {
