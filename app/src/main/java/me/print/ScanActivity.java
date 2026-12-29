@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Build;
@@ -50,10 +51,11 @@ public class ScanActivity extends AppCompatActivity {
     private View layoutScanProgress;
     private ProgressBar scanProgressBar;
     private ImageView imgScanned;
-    private ImageButton btnSaveScan, btnShareScan, btnPrintScan;
+    private ImageButton btnSaveScan, btnShareScan, btnPrintScan, btnRotateScan;
     private Button btnStartScan;
 
     private File lastScanFile;
+    private Bitmap lastScanBitmap;
     private String lastScanMime = "image/jpeg";
     private boolean pendingAutoScan = false;
 
@@ -84,6 +86,7 @@ public class ScanActivity extends AppCompatActivity {
         btnSaveScan = findViewById(R.id.btnSaveScan);
         btnShareScan = findViewById(R.id.btnShareScan);
         btnPrintScan = findViewById(R.id.btnPrintScan);
+        btnRotateScan = findViewById(R.id.btnRotateScan);
         btnStartScan = findViewById(R.id.btnStartScan);
 
         findViewById(R.id.btnScanBack).setOnClickListener(v -> finish());
@@ -94,6 +97,7 @@ public class ScanActivity extends AppCompatActivity {
         btnSaveScan.setOnClickListener(v -> saveToDownloads());
         btnShareScan.setOnClickListener(v -> shareLastScan());
         btnPrintScan.setOnClickListener(v -> printLastScan());
+        btnRotateScan.setOnClickListener(v -> rotateLastScan());
     }
 
     private void setActionIconsEnabled(boolean enabled) {
@@ -104,6 +108,40 @@ public class ScanActivity extends AppCompatActivity {
         btnShareScan.setAlpha(alpha);
         btnPrintScan.setEnabled(enabled);
         btnPrintScan.setAlpha(alpha);
+        boolean canRotate = enabled && lastScanBitmap != null && "image/jpeg".equals(lastScanMime);
+        btnRotateScan.setEnabled(canRotate);
+        btnRotateScan.setAlpha(canRotate ? 1.0f : 0.3f);
+    }
+
+    private void rotateLastScan() {
+        if (lastScanBitmap == null || lastScanFile == null || !"image/jpeg".equals(lastScanMime)) return;
+        btnRotateScan.setEnabled(false);
+        final Bitmap src = lastScanBitmap;
+        final File target = lastScanFile;
+        executor.execute(() -> {
+            try {
+                Matrix m = new Matrix();
+                m.postRotate(90f);
+                Bitmap rotated = Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
+                try (FileOutputStream fos = new FileOutputStream(target)) {
+                    rotated.compress(Bitmap.CompressFormat.JPEG, 92, fos);
+                }
+                mainHandler.post(() -> {
+                    if (isFinishing()) {
+                        if (rotated != src) rotated.recycle();
+                        return;
+                    }
+                    lastScanBitmap = rotated;
+                    imgScanned.setImageBitmap(rotated);
+                    btnRotateScan.setEnabled(true);
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    btnRotateScan.setEnabled(true);
+                    Toast.makeText(this, "Rotate failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
     }
 
     private void startScan() {
@@ -192,6 +230,7 @@ public class ScanActivity extends AppCompatActivity {
                     scanProgressBar.setProgress(100);
                     txtScanStatus.setText("100% · Done (" + finalPages + (finalPages == 1 ? " page)" : " pages)"));
                     if (finalPreview != null) {
+                        lastScanBitmap = finalPreview;
                         txtScanPrompt.setVisibility(View.GONE);
                         imgScanned.setVisibility(View.VISIBLE);
                         imgScanned.setImageBitmap(finalPreview);

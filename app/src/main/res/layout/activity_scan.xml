@@ -152,13 +152,24 @@
 
         <ImageButton
             android:id="@+id/btnPrintScan"
-            android:layout_width="54dp"
+            android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_print_small"
             android:alpha="0.3"
             android:enabled="false"
             android:contentDescription="Print copy" />
+
+        <ImageButton
+            android:id="@+id/btnRotateScan"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@android:drawable/ic_menu_rotate"
+            android:tint="#002B80"
+            android:alpha="0.3"
+            android:enabled="false"
+            android:contentDescription="Rotate 90 degrees" />
 
         <View
             android:layout_width="0dp"
