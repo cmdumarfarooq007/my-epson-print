@@ -922,7 +922,7 @@ public class PrintActivity extends AppCompatActivity {
                 .setCancelable(false)
                 .setNegativeButton("Cancel Job", null)
                 .create();
-        progressDlg.setOnShowListener(d -> {
+        progressDlg.setOnShowListener(dlg -> {
             Button cancelBtn = progressDlg.getButton(AlertDialog.BUTTON_NEGATIVE);
             cancelBtn.setOnClickListener(v -> {
                 if (!cancelled.compareAndSet(false, true)) return;
