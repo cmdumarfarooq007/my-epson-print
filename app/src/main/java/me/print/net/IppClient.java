@@ -354,7 +354,7 @@ public class IppClient {
         InputStream is = null;
         OutputStream os = null;
         try {
-            conn = LanHttp.openConnection(urlStr);
+            conn = LanHttp.openConnection(urlStr, printer.getUniqueKey());
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);

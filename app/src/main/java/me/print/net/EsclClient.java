@@ -45,6 +45,8 @@ public class EsclClient {
         public int maxHeight = 0;
         public int workingPort = 80;
         public boolean workingTls = false;
+        public List<String> documentFormats = new ArrayList<>();
+        public List<String> colorModes = new ArrayList<>();
         public String error = null;
     }
 
@@ -91,7 +93,7 @@ public class EsclClient {
                 String scheme = tlsFlags[i] ? "https" : "http";
                 String url = scheme + "://" + printer.host + ":" + ports[i] + path + "/ScannerCapabilities";
                 try {
-                    HttpResult res = httpGetWithUpgrade(url, 3500, 4500);
+                    HttpResult res = httpGetWithUpgrade(url, printer.getUniqueKey(), 3500, 4500);
                     if (res.body != null && !res.body.isEmpty()) {
                         caps.available = true;
                         caps.workingPort = res.finalPort > 0 ? res.finalPort : ports[i];
@@ -179,7 +181,7 @@ public class EsclClient {
                 if (progress != null) progress.onProgress(18, "Clearing stale scan session...");
                 clearStaleJobs(printer, base);
             }
-            pr = postScanJob(base + "/ScanJobs", payloads[attempt]);
+            pr = postScanJob(base + "/ScanJobs", payloads[attempt], printer.getUniqueKey());
             code = pr.code;
             location = pr.location;
             if (code == 201 || code == 200 || code == 426) break;
@@ -199,7 +201,7 @@ public class EsclClient {
             }
         }
         if (code == 409) {
-            String scannerState = readScannerState(base);
+            String scannerState = readScannerState(printer, base);
             String detail = pr.body == null ? "" : pr.body.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
             if (detail.length() > 140) detail = detail.substring(0, 140);
             throw new IOException("Scanner returned HTTP 409 (State: " + scannerState
@@ -232,7 +234,7 @@ public class EsclClient {
                 if (progress != null) {
                     progress.onProgress(Math.min(90, 30 + p * 15), "Scanning page " + (p + 1) + "...");
                 }
-                byte[] pageBytes = fetchNextDocument(docUrl, p == 0, progress);
+                byte[] pageBytes = fetchNextDocument(docUrl, printer.getUniqueKey(), p == 0, progress);
                 if (pageBytes == null) break;
                 pages.add(pageBytes);
             }
@@ -243,7 +245,7 @@ public class EsclClient {
             return pages;
         } finally {
             // CRITICAL: Always DELETE the scan job so Epson releases the scanner lock immediately!
-            deleteScanJob(jobUrl);
+            deleteScanJob(jobUrl, printer.getUniqueKey());
         }
     }
 
@@ -253,13 +255,13 @@ public class EsclClient {
         String body;
     }
 
-    private static PostResult postScanJob(String urlStr, String xml) throws IOException {
+    private static PostResult postScanJob(String urlStr, String xml, String pinKey) throws IOException {
         PostResult pr = new PostResult();
         HttpURLConnection conn = null;
         OutputStream os = null;
         InputStream is = null;
         try {
-            conn = LanHttp.openConnection(urlStr);
+            conn = LanHttp.openConnection(urlStr, pinKey);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
@@ -292,9 +294,28 @@ public class EsclClient {
         }
     }
 
-    private static String readScannerState(String base) {
+    public static String getDiagnostics(PrinterInfo printer) {
+        StringBuilder sb = new StringBuilder();
+        ScanCapabilities caps = getCapabilities(printer);
+        if (!caps.available) {
+            sb.append("eSCL: NOT REACHABLE (").append(caps.error).append(")\n");
+            return sb.toString();
+        }
+        String scheme = caps.workingTls ? "https" : "http";
+        String base = scheme + "://" + printer.host + ":" + caps.workingPort + normalizePath(printer.esclPath);
+        sb.append("eSCL URL: ").append(base).append("\n");
+        sb.append("Model: ").append(caps.makeAndModel).append("\n");
+        sb.append("Version: ").append(caps.version).append(" | Max: ").append(caps.maxWidth).append("x").append(caps.maxHeight).append("\n");
+        sb.append("Platen: ").append(caps.hasPlaten).append(" | ADF: ").append(caps.hasAdf).append("\n");
+        sb.append("Formats: ").append(caps.documentFormats).append("\n");
+        sb.append("ColorModes: ").append(caps.colorModes).append("\n");
+        sb.append("ScannerStatus: ").append(readScannerState(printer, base)).append("\n");
+        return sb.toString();
+    }
+
+    private static String readScannerState(PrinterInfo printer, String base) {
         try {
-            HttpResult st = httpGetWithUpgrade(base + "/ScannerStatus", 3000, 4000);
+            HttpResult st = httpGetWithUpgrade(base + "/ScannerStatus", printer.getUniqueKey(), 3000, 4000);
             if (st.body == null) return "Unknown";
             java.util.regex.Matcher m = java.util.regex.Pattern
                     .compile("<[^>]*State>([^<]+)</[^>]*State>").matcher(st.body);
@@ -305,7 +326,7 @@ public class EsclClient {
 
     private static void clearStaleJobs(PrinterInfo printer, String base) {
         try {
-            HttpResult st = httpGetWithUpgrade(base + "/ScannerStatus", 3000, 4000);
+            HttpResult st = httpGetWithUpgrade(base + "/ScannerStatus", printer.getUniqueKey(), 3000, 4000);
             if (st.body == null || st.body.isEmpty()) return;
             XmlPullParserFactory f = XmlPullParserFactory.newInstance();
             f.setNamespaceAware(true);
@@ -325,7 +346,7 @@ public class EsclClient {
                                 : (scheme + printer.host + ":" + printer.esclPort
                                 + (jobUri.trim().startsWith("/") ? jobUri.trim() : "/" + jobUri.trim()));
                         if (LanHttp.isSameHostRedirect(base, full)) {
-                            deleteScanJob(full);
+                            deleteScanJob(full, printer.getUniqueKey());
                         }
                     }
                 } else if (ev == XmlPullParser.END_TAG) {
@@ -336,28 +357,28 @@ public class EsclClient {
         } catch (Exception ignored) {}
     }
 
-    private static void deleteScanJob(String jobUrl) {
+    private static void deleteScanJob(String jobUrl, String pinKey) {
         HttpURLConnection del = null;
         try {
-            del = LanHttp.openConnection(jobUrl);
+            del = LanHttp.openConnection(jobUrl, pinKey);
             del.setRequestMethod("DELETE");
             del.setConnectTimeout(3000);
             del.setReadTimeout(3000);
             del.setRequestProperty("Connection", "close");
-            del.getResponseCode(); // trigger request
+            del.getResponseCode();
         } catch (Exception ignored) {
         } finally {
             if (del != null) { try { del.disconnect(); } catch (Exception ignored) {} }
         }
     }
 
-    private static byte[] fetchNextDocument(String docUrl, boolean firstPage, ScanProgress progress) throws IOException {
+    private static byte[] fetchNextDocument(String docUrl, String pinKey, boolean firstPage, ScanProgress progress) throws IOException {
         IOException lastEx = null;
         for (int attempt = 0; attempt < 5; attempt++) {
             HttpURLConnection get = null;
             InputStream is = null;
             try {
-                get = LanHttp.openConnection(docUrl);
+                get = LanHttp.openConnection(docUrl, pinKey);
                 get.setRequestMethod("GET");
                 get.setConnectTimeout(6000);
                 get.setReadTimeout(120000);
@@ -416,12 +437,12 @@ public class EsclClient {
         int finalPort;
     }
 
-    private static HttpResult httpGetWithUpgrade(String urlStr, int connectTimeout, int readTimeout) throws IOException {
+    private static HttpResult httpGetWithUpgrade(String urlStr, String pinKey, int connectTimeout, int readTimeout) throws IOException {
         URL u = new URL(urlStr);
         HttpURLConnection conn = null;
         InputStream is = null;
         try {
-            conn = LanHttp.openConnection(urlStr);
+            conn = LanHttp.openConnection(urlStr, pinKey);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(connectTimeout);
             conn.setReadTimeout(readTimeout);
@@ -430,7 +451,7 @@ public class EsclClient {
             if (code == 426 && urlStr.startsWith("http://")) {
                 conn.disconnect();
                 conn = null;
-                return httpGetWithUpgrade("https://" + urlStr.substring("http://".length()), connectTimeout, readTimeout);
+                return httpGetWithUpgrade("https://" + urlStr.substring("http://".length()), pinKey, connectTimeout, readTimeout);
             }
             if (code != 200) {
                 throw new IOException("HTTP " + code);
@@ -477,6 +498,10 @@ public class EsclClient {
                             try { int w = Integer.parseInt(val); if (caps.maxWidth == 0 || w > caps.maxWidth) caps.maxWidth = w; } catch (Exception ignored) {}
                         } else if ("MaxHeight".equalsIgnoreCase(currentTag)) {
                             try { int h = Integer.parseInt(val); if (caps.maxHeight == 0 || h > caps.maxHeight) caps.maxHeight = h; } catch (Exception ignored) {}
+                        } else if ("DocumentFormat".equalsIgnoreCase(currentTag) && !caps.documentFormats.contains(val)) {
+                            caps.documentFormats.add(val);
+                        } else if ("ColorMode".equalsIgnoreCase(currentTag) && !caps.colorModes.contains(val)) {
+                            caps.colorModes.add(val);
                         }
                     }
                 } else if (ev == XmlPullParser.END_TAG) {

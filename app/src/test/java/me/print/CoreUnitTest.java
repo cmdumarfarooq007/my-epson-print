@@ -82,4 +82,13 @@ public class CoreUnitTest {
         assertEquals(0x0507, IppClient.IPP_SERVER_BUSY);
         assertEquals(9, IppClient.JOB_STATE_COMPLETED);
     }
+
+    @Test
+    public void printerInfo_ippUriMatchesTlsFlag() {
+        PrinterInfo p = new PrinterInfo("EPSON L6460 Series", "192.168.223.1");
+        p.ippUseTls = false;
+        assertEquals("ipp://192.168.223.1:631/ipp/print", p.getIppUri());
+        p.ippUseTls = true;
+        assertEquals("ipps://192.168.223.1:631/ipp/print", p.getIppUri());
+    }
 }

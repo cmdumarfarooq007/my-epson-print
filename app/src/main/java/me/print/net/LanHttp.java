@@ -10,7 +10,6 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
-import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
@@ -19,11 +18,8 @@ import javax.net.ssl.X509TrustManager;
 
 /**
  * HTTP/HTTPS helper for local LAN printers with Trust-On-First-Use (TOFU)
- * SHA-256 certificate pinning per printer host.
- *
- * - First TLS connection to a private/link-local LAN host pins its leaf cert SHA-256.
- * - Subsequent connections MUST match the pinned fingerprint or fail closed.
- * - Non-LAN hosts always use Android's default system trust verification.
+ * SHA-256 certificate pinning keyed by printer unique key (host|wifiSsid),
+ * so dual Wi-Fi Direct printers sharing 192.168.223.1 never clash!
  */
 public class LanHttp {
     private static final String PIN_PREFS = "lan_cert_pins";
@@ -37,21 +33,25 @@ public class LanHttp {
     }
 
     public static HttpURLConnection openConnection(String urlStr) throws IOException {
+        return openConnection(urlStr, null);
+    }
+
+    public static HttpURLConnection openConnection(String urlStr, String pinKey) throws IOException {
         URL url = new URL(urlStr);
         String host = url.getHost();
+        String resolvedKey = (pinKey != null && !pinKey.trim().isEmpty())
+                ? pinKey.trim().toLowerCase()
+                : host.toLowerCase();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         if (conn instanceof HttpsURLConnection && isPrivateLanHost(host)) {
             HttpsURLConnection https = (HttpsURLConnection) conn;
-            https.setSSLSocketFactory(createPinningSocketFactory(host));
+            https.setSSLSocketFactory(createPinningSocketFactory(host, resolvedKey));
             https.setHostnameVerifier((hostname, session) ->
                     isPrivateLanHost(hostname) && hostname.equalsIgnoreCase(host));
         }
         return conn;
     }
 
-    /**
-     * Checks that a redirect Location URL stays on the exact same host (blocks cross-host redirects).
-     */
     public static boolean isSameHostRedirect(String originalUrl, String redirectUrl) {
         try {
             URL orig = new URL(originalUrl);
@@ -78,16 +78,27 @@ public class LanHttp {
         }
     }
 
-    public static void clearPinForHost(Context ctx, String host) {
-        if (ctx == null || host == null) return;
+    public static void clearPinForHost(Context ctx, String pinKeyOrHost) {
+        clearPin(ctx, pinKeyOrHost);
+    }
+
+    public static void clearPin(Context ctx, String pinKeyOrHost) {
+        if (ctx == null || pinKeyOrHost == null) return;
         synchronized (PIN_LOCK) {
             ctx.getApplicationContext().getSharedPreferences(PIN_PREFS, Context.MODE_PRIVATE)
-                    .edit().remove(host.toLowerCase()).apply();
+                    .edit().remove(pinKeyOrHost.trim().toLowerCase()).apply();
         }
     }
 
-    private static SSLSocketFactory createPinningSocketFactory(String targetHost) throws IOException {
-        final String hostKey = targetHost.toLowerCase();
+    public static String getPinnedFingerprint(Context ctx, String pinKey) {
+        if (ctx == null || pinKey == null) return null;
+        synchronized (PIN_LOCK) {
+            return ctx.getApplicationContext().getSharedPreferences(PIN_PREFS, Context.MODE_PRIVATE)
+                    .getString(pinKey.trim().toLowerCase(), null);
+        }
+    }
+
+    private static SSLSocketFactory createPinningSocketFactory(String targetHost, String pinKey) throws IOException {
         try {
             TrustManager[] tofuManager = new TrustManager[]{
                     new X509TrustManager() {
@@ -99,8 +110,8 @@ public class LanHttp {
                             if (chain == null || chain.length == 0) {
                                 throw new CertificateException("Empty server certificate chain");
                             }
-                            if (!isPrivateLanHost(hostKey)) {
-                                throw new CertificateException("Refusing unverified cert for non-LAN host: " + hostKey);
+                            if (!isPrivateLanHost(targetHost)) {
+                                throw new CertificateException("Refusing unverified cert for non-LAN host: " + targetHost);
                             }
                             String fingerprint = sha256Hex(chain[0].getEncoded());
                             Context ctx = appContext;
@@ -109,14 +120,13 @@ public class LanHttp {
                             }
                             synchronized (PIN_LOCK) {
                                 SharedPreferences sp = ctx.getSharedPreferences(PIN_PREFS, Context.MODE_PRIVATE);
-                                String pinned = sp.getString(hostKey, null);
+                                String pinned = sp.getString(pinKey, null);
                                 if (pinned == null || pinned.isEmpty()) {
-                                    // First connection: pin leaf certificate fingerprint
-                                    sp.edit().putString(hostKey, fingerprint).apply();
+                                    sp.edit().putString(pinKey, fingerprint).apply();
                                 } else if (!pinned.equalsIgnoreCase(fingerprint)) {
                                     throw new CertificateException(
-                                            "Certificate mismatch for printer " + targetHost
-                                                    + ". Pinned cert changed — remove and re-add printer if firmware was updated.");
+                                            "Certificate mismatch for " + pinKey
+                                                    + ". Reset TLS Certificate Pin in Manage Saved Printers if firmware was updated.");
                                 }
                             }
                         }

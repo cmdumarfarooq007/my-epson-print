@@ -226,12 +226,12 @@ public class LocalPrefs {
 
     public static void deletePrinter(Context ctx, String hostOrKey) {
         if (hostOrKey == null) return;
-        String hostToClearPin = hostOrKey;
+        String pinKeyToClear = hostOrKey;
         synchronized (LOCK) {
             List<PrinterInfo> all = loadAllPrintersLocked(ctx);
             for (PrinterInfo p : all) {
                 if (hostOrKey.equalsIgnoreCase(p.getUniqueKey()) || hostOrKey.equalsIgnoreCase(p.host)) {
-                    hostToClearPin = p.host;
+                    pinKeyToClear = p.getUniqueKey();
                     break;
                 }
             }
@@ -243,7 +243,7 @@ public class LocalPrefs {
             }
             persistListLocked(ctx, all, active);
         }
-        LanHttp.clearPinForHost(ctx, hostToClearPin);
+        LanHttp.clearPin(ctx, pinKeyToClear);
     }
 
     public static void setActivePrinter(Context ctx, PrinterInfo info) {

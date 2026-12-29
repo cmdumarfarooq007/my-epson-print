@@ -55,6 +55,7 @@ public class StatusActivity extends AppCompatActivity {
         findViewById(R.id.rowPrinterSelect).setOnClickListener(v -> openPrinterPicker());
         findViewById(R.id.btnNozzleCheck).setOnClickListener(v -> printNozzleCheck());
         findViewById(R.id.btnWebConfig).setOnClickListener(v -> openWebConfig());
+        findViewById(R.id.btnDiagnostics).setOnClickListener(v -> runDiagnostics());
 
         if (printer != null) {
             txtStatusModel.setText(printer.getDisplayModel());
@@ -261,6 +262,66 @@ public class StatusActivity extends AppCompatActivity {
             } catch (Exception e) {
                 mainHandler.post(() -> Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show());
             }
+        });
+    }
+
+    private void runDiagnostics() {
+        if (printer == null) {
+            Toast.makeText(this, "Select a printer first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "Running diagnostics on " + printer.getDisplayModel() + "...", Toast.LENGTH_SHORT).show();
+        final PrinterInfo target = printer;
+        executor.execute(() -> {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Printer: ").append(target.getDisplayModel()).append("\n");
+            sb.append("Host: ").append(target.host).append("\n");
+            sb.append("SSID: ").append(target.wifiSsid == null || target.wifiSsid.isEmpty() ? "(none)" : target.wifiSsid).append("\n");
+            sb.append("Key: ").append(target.getUniqueKey()).append("\n");
+            sb.append(PrinterWifiHelper.getNetworkSummary(this)).append("\n");
+
+            String pin = LanHttp.getPinnedFingerprint(this, target.getUniqueKey());
+            sb.append("TLS Pin: ").append(pin == null ? "(not pinned yet)" : (pin.substring(0, Math.min(16, pin.length())) + "...")).append("\n");
+
+            sb.append("Open TCP ports: ");
+            int[] ports = new int[]{80, 443, 631, 8080};
+            boolean any = false;
+            for (int port : ports) {
+                try (java.net.Socket s = new java.net.Socket()) {
+                    s.connect(new java.net.InetSocketAddress(target.host, port), 1200);
+                    sb.append(port).append(" ");
+                    any = true;
+                } catch (Exception ignored) {}
+            }
+            if (!any) sb.append("(none reachable)");
+            sb.append("\n\n--- IPP ---\n");
+            sb.append("IPP URL: ").append(target.getIppHttpUrl()).append("\n");
+            PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(target);
+            sb.append("OK: ").append(st.ok).append(" | State: ").append(st.stateText).append(" (").append(st.stateCode).append(")\n");
+            if (st.errorMessage != null) sb.append("Error: ").append(st.errorMessage).append("\n");
+            sb.append("Formats: ").append(st.supportedFormats).append("\n");
+            sb.append("Sides: ").append(st.supportedSides).append("\n");
+            sb.append("Reasons: ").append(st.stateReasons).append("\n");
+
+            sb.append("\n--- eSCL (Scan) ---\n");
+            sb.append(me.print.net.EsclClient.getDiagnostics(target));
+
+            final String report = sb.toString();
+            mainHandler.post(() -> {
+                if (isFinishing()) return;
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("Connection Diagnostics")
+                        .setMessage(report)
+                        .setPositiveButton("Copy Report", (d, w) -> {
+                            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                            if (cm != null) {
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Printer Diagnostics", report));
+                                Toast.makeText(this, "Diagnostics copied!", Toast.LENGTH_SHORT).show();
+                            }
+                        })
+                        .setNegativeButton("Close", null)
+                        .show();
+            });
         });
     }
 

@@ -144,7 +144,19 @@ public class PrinterWifiHelper {
             }
 
             @Override
+            public void onLost(@NonNull Network network) {
+                try {
+                    if (network.equals(cm.getBoundNetworkForProcess())) {
+                        cm.bindProcessToNetwork(null);
+                    }
+                } catch (Exception ignored) {}
+            }
+
+            @Override
             public void onUnavailable() {
+                try {
+                    cm.bindProcessToNetwork(null);
+                } catch (Exception ignored) {}
                 main.post(() -> cb.onUnavailable("Could not connect to Wi-Fi '" + ssid + "'"));
             }
         };
@@ -153,6 +165,18 @@ public class PrinterWifiHelper {
             cm.requestNetwork(request, activeCallback);
         } catch (Exception e) {
             main.post(() -> cb.onUnavailable(e.getMessage()));
+        }
+    }
+
+    public static String getNetworkSummary(Context ctx) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            boolean wifiOn = isWifiConnected(ctx);
+            boolean bound = cm != null && cm.getBoundNetworkForProcess() != null;
+            return "Wi-Fi connected: " + wifiOn + " | Bound to printer net: " + bound;
+        } catch (Exception e) {
+            return "Network summary error: " + e.getMessage();
         }
     }
 

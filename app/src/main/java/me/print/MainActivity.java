@@ -368,8 +368,8 @@ public class MainActivity extends AppCompatActivity {
                                 if (action == 0) {
                                     showManualIpDialog(p);
                                 } else if (action == 1) {
-                                    me.print.net.LanHttp.clearPinForHost(this, p.host);
-                                    Toast.makeText(this, "Cleared pinned cert for " + p.host, Toast.LENGTH_SHORT).show();
+                                    me.print.net.LanHttp.clearPin(this, p.getUniqueKey());
+                                    Toast.makeText(this, "Cleared pinned cert for " + p.getDisplayModel(), Toast.LENGTH_SHORT).show();
                                 } else {
                                     LocalPrefs.deletePrinter(this, p.getUniqueKey());
                                     currentPrinter = LocalPrefs.loadPrinter(this);
