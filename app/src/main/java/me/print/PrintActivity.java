@@ -28,11 +28,13 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.io.File;
+import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import me.print.model.PrinterInfo;
 import me.print.net.IppClient;
 import me.print.net.LocalPrefs;
@@ -859,24 +861,57 @@ public class PrintActivity extends AppCompatActivity {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AtomicBoolean cancelAttempted = new AtomicBoolean(false);
         final AtomicBoolean cancelConfirmed = new AtomicBoolean(false);
+        final AtomicReference<HttpURLConnection> activeConn = new AtomicReference<>(null);
         final int[] activeJobId = new int[]{-1};
         final String[] activeJobUri = new String[]{""};
+
+        // Immediately record job-id & job-uri as soon as parseResponse returns in IppClient
+        final IppClient.JobAcceptedListener onJobAccepted = (jid, juri) -> {
+            if (jid > 0) activeJobId[0] = jid;
+            if (juri != null && !juri.trim().isEmpty()) activeJobUri[0] = juri.trim();
+        };
+
+        // Sends Cancel-Job + polls Get-Job-Attributes every 500 ms for up to 5 s (blocking helper)
+        final java.util.function.BiFunction<Integer, String, Boolean> cancelAndConfirm = (jid, juri) -> {
+            boolean hasUri = juri != null && !juri.trim().isEmpty();
+            if (jid <= 0 && !hasUri) return false;
+            cancelAttempted.set(true);
+            IppClient.CancelResult cr = IppClient.cancelJobWithResult(targetPrinter, jid, hasUri ? juri.trim() : null);
+            boolean accepted = cr.accepted;
+            if (jid > 0) {
+                for (int i = 0; i < 10; i++) {
+                    int st = IppClient.getJobState(targetPrinter, jid);
+                    if (st == IppClient.JOB_STATE_CANCELED || st == IppClient.JOB_STATE_ABORTED) {
+                        cancelConfirmed.set(true);
+                        return true;
+                    }
+                    if (st == IppClient.JOB_STATE_COMPLETED) {
+                        cancelConfirmed.set(false);
+                        return false;
+                    }
+                    if (st == -1) {
+                        // Printer stopped returning job attributes; trust Cancel-Job acceptance
+                        break;
+                    }
+                    try { Thread.sleep(500); } catch (InterruptedException ignored) { break; }
+                }
+            }
+            if (accepted) {
+                cancelConfirmed.set(true);
+            }
+            return accepted;
+        };
 
         final java.util.function.Consumer<IppClient.PrintResult> recordAndCancelIfNeeded = r -> {
             if (r == null) return;
             boolean hasUri = r.jobUri != null && !r.jobUri.trim().isEmpty();
             if (r.jobId > 0) activeJobId[0] = r.jobId;
             if (hasUri) activeJobUri[0] = r.jobUri.trim();
-            if (cancelled.get() && (r.jobId > 0 || hasUri)) {
-                cancelAttempted.set(true);
+            if (cancelled.get() && (r.jobId > 0 || hasUri) && cancelAttempted.compareAndSet(false, true)) {
                 final int jid = r.jobId;
                 final String juri = hasUri ? r.jobUri.trim() : null;
                 try {
-                    cancelExecutor.execute(() -> {
-                        if (IppClient.cancelJob(targetPrinter, jid, juri)) {
-                            cancelConfirmed.set(true);
-                        }
-                    });
+                    cancelExecutor.execute(() -> cancelAndConfirm.apply(jid, juri));
                 } catch (Exception ignored) {}
             }
         };
@@ -885,25 +920,29 @@ public class PrintActivity extends AppCompatActivity {
                 .setTitle("Printing to " + targetPrinter.getDisplayModel())
                 .setView(box)
                 .setCancelable(false)
-                .setNegativeButton("Cancel Job", (dlg, w) -> {
-                    cancelled.set(true);
-                    txtStage.setText("Cancelling job...");
-                    int jid = activeJobId[0];
-                    String juri = activeJobUri[0];
-                    boolean hasUri = juri != null && !juri.trim().isEmpty();
-                    if (jid > 0 || hasUri) {
-                        cancelAttempted.set(true);
-                        // Separate executor so Cancel runs immediately even while upload/polling thread is busy
-                        try {
-                            cancelExecutor.execute(() -> {
-                                if (IppClient.cancelJob(targetPrinter, jid, hasUri ? juri : null)) {
-                                    cancelConfirmed.set(true);
-                                }
-                            });
-                        } catch (Exception ignored) {}
-                    }
-                })
+                .setNegativeButton("Cancel Job", null)
                 .create();
+        progressDlg.setOnShowListener(d -> {
+            Button cancelBtn = progressDlg.getButton(AlertDialog.BUTTON_NEGATIVE);
+            cancelBtn.setOnClickListener(v -> {
+                if (!cancelled.compareAndSet(false, true)) return;
+                cancelBtn.setEnabled(false);
+                txtStage.setText("Cancelling...");
+                txtPrintStatus.setText("Cancelling...");
+                // Immediately abort active upload socket on cancelExecutor
+                try {
+                    cancelExecutor.execute(() -> {
+                        IppClient.abortConnection(activeConn);
+                        int jid = activeJobId[0];
+                        String juri = activeJobUri[0];
+                        boolean hasUri = juri != null && !juri.trim().isEmpty();
+                        if ((jid > 0 || hasUri) && cancelAttempted.compareAndSet(false, true)) {
+                            cancelAndConfirm.apply(jid, hasUri ? juri : null);
+                        }
+                    });
+                } catch (Exception ignored) {}
+            });
+        });
         progressDlg.show();
 
         Runnable update = () -> {};
@@ -959,7 +998,7 @@ public class PrintActivity extends AppCompatActivity {
                         sheet.recycle();
                         opts.documentFormat = "image/jpeg";
                         opts.jobName = "Sheet " + curSheet + "/" + totalSheets;
-                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled);
+                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled, activeConn, onJobAccepted);
                         recordAndCancelIfNeeded.accept(res);
                         if (!res.ok || cancelled.get()) break;
                     }
@@ -991,7 +1030,7 @@ public class PrintActivity extends AppCompatActivity {
                         if (eff != orig && !eff.isRecycled()) eff.recycle();
                         opts.documentFormat = "image/jpeg";
                         opts.jobName = "Photo " + cur + "/" + totalPhotos;
-                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled);
+                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled, activeConn, onJobAccepted);
                         recordAndCancelIfNeeded.accept(res);
                         if (!res.ok || cancelled.get()) break;
                     }
@@ -1002,13 +1041,13 @@ public class PrintActivity extends AppCompatActivity {
                     RectF rect = printCanvas.getPhotoRectOnPdfPage(sz[0], sz[1]);
                     byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
                     opts.documentFormat = "image/jpeg";
-                    res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled);
+                    res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled, activeConn, onJobAccepted);
                     recordAndCancelIfNeeded.accept(res);
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
                         setProgress.accept(15, "Retrying as PDF...");
                         byte[] pdfBytes = PrintHelper.renderBitmapToPdfPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
                         opts.documentFormat = "application/pdf";
-                        res = IppClient.printJob(targetPrinter, pdfBytes, opts, up, cancelled);
+                        res = IppClient.printJob(targetPrinter, pdfBytes, opts, up, cancelled, activeConn, onJobAccepted);
                         recordAndCancelIfNeeded.accept(res);
                     }
                 } else {
@@ -1022,7 +1061,7 @@ public class PrintActivity extends AppCompatActivity {
                             : PrintHelper.extractPdfPages(this, pdfBytes, selectedPages);
 
                     opts.documentFormat = "application/pdf";
-                    res = IppClient.printJob(targetPrinter, jobPdf, opts, up, cancelled);
+                    res = IppClient.printJob(targetPrinter, jobPdf, opts, up, cancelled, activeConn, onJobAccepted);
                     recordAndCancelIfNeeded.accept(res);
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
                         // Try TRUE multi-page hardware DUPLEX via image/pwg-raster (PWG 5102.4)!
@@ -1038,7 +1077,7 @@ public class PrintActivity extends AppCompatActivity {
                             opts.documentFormat = "image/pwg-raster";
                             opts.sides = settings.duplexIdx == 1 ? "two-sided-long-edge"
                                     : (settings.duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");
-                            res = IppClient.printJobFile(targetPrinter, pwgFile, opts, up, cancelled);
+                            res = IppClient.printJobFile(targetPrinter, pwgFile, opts, up, cancelled, activeConn, onJobAccepted);
                             recordAndCancelIfNeeded.accept(res);
                         } finally {
                             PdfPasswordHelper.deleteQuietly(pwgFile);
@@ -1083,7 +1122,7 @@ public class PrintActivity extends AppCompatActivity {
                                 setProgress.accept(basePct, "Sending page " + dispPage + " (" + num + "/" + totalSel + ")...");
                                 byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx);
                                 opts.jobName = "PDF Page " + dispPage;
-                                res = IppClient.printJob(targetPrinter, jpegPage, opts, up, cancelled);
+                                res = IppClient.printJob(targetPrinter, jpegPage, opts, up, cancelled, activeConn, onJobAccepted);
                                 recordAndCancelIfNeeded.accept(res);
                                 if (!res.ok || cancelled.get()) break;
                             }
@@ -1131,6 +1170,34 @@ public class PrintActivity extends AppCompatActivity {
                     }
                 }
 
+                // If user cancelled while job was in flight, ensure Cancel-Job + state confirmation completes
+                // before dismissing "Cancelling..." so we report the exact honest outcome.
+                if (cancelled.get()) {
+                    int jid = activeJobId[0];
+                    String juri = activeJobUri[0];
+                    boolean hasUri = juri != null && !juri.trim().isEmpty();
+                    if ((jid > 0 || hasUri) && !cancelConfirmed.get()) {
+                        mainHandler.post(() -> txtStage.setText("Cancelling..."));
+                        if (cancelAttempted.compareAndSet(false, true)) {
+                            cancelAndConfirm.apply(jid, hasUri ? juri : null);
+                        } else if (jid > 0) {
+                            for (int i = 0; i < 10; i++) {
+                                int st = IppClient.getJobState(targetPrinter, jid);
+                                if (st == IppClient.JOB_STATE_CANCELED || st == IppClient.JOB_STATE_ABORTED) {
+                                    cancelConfirmed.set(true);
+                                    break;
+                                }
+                                if (st == IppClient.JOB_STATE_COMPLETED) {
+                                    cancelConfirmed.set(false);
+                                    break;
+                                }
+                                if (st == -1) break;
+                                try { Thread.sleep(500); } catch (InterruptedException ignored) { break; }
+                            }
+                        }
+                    }
+                }
+
                 final IppClient.PrintResult finalRes = res;
                 final boolean finalCompleted = confirmedCompleted;
                 final boolean finalUnknown = jobStateUnknown;
@@ -1140,12 +1207,10 @@ public class PrintActivity extends AppCompatActivity {
                         try { progressDlg.dismiss(); } catch (Exception ignored) {}
                     }
                     if (cancelled.get()) {
-                        String msg;
-                        if (cancelConfirmed.get() || (!cancelAttempted.get() && activeJobId[0] <= 0)) {
-                            msg = "Print job canceled";
-                        } else {
-                            msg = "Cancel sent, but printer may finish this page — press Stop on printer if needed";
-                        }
+                        boolean noJobCreated = activeJobId[0] <= 0 && activeJobUri[0].trim().isEmpty();
+                        String msg = (cancelConfirmed.get() || noJobCreated)
+                                ? "Print job canceled"
+                                : "Could not cancel — the printer may finish this page. Press Stop on the printer.";
                         txtPrintStatus.setText(msg);
                         Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                     } else if (finalRes.ok && finalCompleted) {

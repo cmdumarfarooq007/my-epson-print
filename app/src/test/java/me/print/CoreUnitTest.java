@@ -167,4 +167,14 @@ public class CoreUnitTest {
         assertEquals(0x30, req[0] & 0xFF); // ASN.1 SEQUENCE
         assertTrue(req.length > 20);
     }
+
+    @Test
+    public void ippCancelResult_andJobStates() {
+        IppClient.CancelResult cr = new IppClient.CancelResult();
+        assertFalse(cr.accepted);
+        assertEquals(-1, cr.ippStatus);
+        assertEquals(7, IppClient.JOB_STATE_CANCELED);
+        assertEquals(8, IppClient.JOB_STATE_ABORTED);
+        assertEquals(9, IppClient.JOB_STATE_COMPLETED);
+    }
 }
