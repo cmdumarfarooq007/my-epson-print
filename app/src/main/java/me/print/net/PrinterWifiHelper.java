@@ -51,6 +51,47 @@ public class PrinterWifiHelper {
         return result;
     }
 
+    /**
+     * Returns original-case SSIDs for nearby Epson Wi-Fi Direct printers (e.g. DIRECT-RF-EPSON-L6460 Series).
+     */
+    public static java.util.List<String> getVisibleEpsonDirectSsids(Context ctx) {
+        java.util.List<String> result = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        try {
+            WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null || !wm.isWifiEnabled()) return result;
+            try { wm.startScan(); } catch (Exception ignored) {}
+            java.util.List<android.net.wifi.ScanResult> scans = wm.getScanResults();
+            if (scans != null) {
+                for (android.net.wifi.ScanResult sr : scans) {
+                    if (sr.SSID == null) continue;
+                    String raw = sr.SSID.trim();
+                    if (isEpsonDirectSsid(raw) && seen.add(raw.toLowerCase())) {
+                        result.add(raw);
+                    }
+                }
+            }
+        } catch (SecurityException ignored) {
+        } catch (Exception ignored) {}
+        return result;
+    }
+
+    public static boolean isEpsonDirectSsid(String ssid) {
+        if (ssid == null) return false;
+        String lower = ssid.trim().toLowerCase();
+        return lower.startsWith("direct-") && lower.contains("epson");
+    }
+
+    public static String extractModelFromDirectSsid(String ssid) {
+        if (ssid == null || ssid.trim().isEmpty()) return "EPSON Printer";
+        String s = ssid.trim();
+        int idx = s.toUpperCase().indexOf("EPSON");
+        if (idx >= 0) {
+            return s.substring(idx).replace('-', ' ').trim();
+        }
+        return s;
+    }
+
     public static boolean isWifiConnected(Context ctx) {
         try {
             WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);

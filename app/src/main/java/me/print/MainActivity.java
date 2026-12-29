@@ -277,6 +277,27 @@ public class MainActivity extends AppCompatActivity {
         };
         rebuildLabels.run();
 
+        // Merge any nearby DIRECT-*-EPSON* Wi-Fi Direct SSIDs right into the list alongside saved & mDNS printers
+        List<String> nearbyDirect = PrinterWifiHelper.getVisibleEpsonDirectSsids(this);
+        for (String ssid : nearbyDirect) {
+            boolean exists = false;
+            for (PrinterInfo existing : combined) {
+                if (existing.wifiSsid != null && existing.wifiSsid.equalsIgnoreCase(ssid)) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                PrinterInfo dp = new PrinterInfo(PrinterWifiHelper.extractModelFromDirectSsid(ssid), "192.168.223.1");
+                dp.wifiSsid = ssid;
+                dp.supportsPrint = true;
+                dp.supportsScan = true;
+                dp.isSaved = false;
+                combined.add(dp);
+            }
+        }
+        rebuildLabels.run();
+
         View dialogView = getLayoutInflater().inflate(R.layout.dialog_printers, null);
         android.widget.ListView listView = dialogView.findViewById(R.id.listPrinters);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
@@ -292,7 +313,14 @@ public class MainActivity extends AppCompatActivity {
             if (which >= 0 && which < combined.size()) {
                 discovery.stop();
                 dialog.dismiss();
-                selectAndConnectPrinter(combined.get(which));
+                PrinterInfo picked = combined.get(which);
+                // If newly discovered DIRECT-*-EPSON* with no saved password, let user enter it once
+                if (!picked.isSaved && picked.wifiSsid != null && !picked.wifiSsid.isEmpty()
+                        && (picked.wifiPassword == null || picked.wifiPassword.isEmpty())) {
+                    showManualIpDialog(picked);
+                } else {
+                    selectAndConnectPrinter(picked);
+                }
             }
         });
 

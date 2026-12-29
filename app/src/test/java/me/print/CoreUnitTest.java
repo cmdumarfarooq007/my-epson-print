@@ -91,4 +91,13 @@ public class CoreUnitTest {
         p.ippUseTls = true;
         assertEquals("ipps://192.168.223.1:631/ipp/print", p.getIppUri());
     }
+
+    @Test
+    public void epsonDirectSsid_detectionAndModelName() {
+        assertTrue(me.print.net.PrinterWifiHelper.isEpsonDirectSsid("DIRECT-RF-EPSON-L6460 Series"));
+        assertTrue(me.print.net.PrinterWifiHelper.isEpsonDirectSsid("DIRECT-AB-EPSON-L6390 Series"));
+        assertFalse(me.print.net.PrinterWifiHelper.isEpsonDirectSsid("HomeWiFi-5G"));
+        assertEquals("EPSON L6460 Series",
+                me.print.net.PrinterWifiHelper.extractModelFromDirectSsid("DIRECT-RF-EPSON-L6460 Series"));
+    }
 }
