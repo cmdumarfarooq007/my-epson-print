@@ -85,12 +85,17 @@ public class PrinterCapabilities implements Serializable {
             }
         }
 
-        // Paper Size (0 = A4, 1 = Letter, 2 = 4x6)
+        // Paper Size (prefer dynamic mediaKeyword from printer's supportedMedia)
         if (fromPrinter && !supportedMedia.isEmpty()) {
-            if (!supportsPaperIndex(s.paper)) {
-                if (supportsPaperIndex(0)) s.paper = 0;
-                else if (supportsPaperIndex(1)) s.paper = 1;
-                else if (supportsPaperIndex(2)) s.paper = 2;
+            List<me.print.print.PaperSizeMapper.PaperOption> options =
+                    me.print.print.PaperSizeMapper.fromSupportedMedia(supportedMedia);
+            if (s.mediaKeyword != null && !s.mediaKeyword.trim().isEmpty()) {
+                int idx = me.print.print.PaperSizeMapper.indexForKeyword(options, s.mediaKeyword);
+                s.mediaKeyword = options.get(idx).keyword;
+                s.paper = me.print.print.PaperSizeMapper.legacyPaperIndex(s.mediaKeyword);
+            } else if (!supportsPaperIndex(s.paper)) {
+                s.mediaKeyword = options.get(0).keyword;
+                s.paper = me.print.print.PaperSizeMapper.legacyPaperIndex(s.mediaKeyword);
             }
         }
 

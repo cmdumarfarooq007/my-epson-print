@@ -28,6 +28,7 @@ public class LocalPrefs {
 
     // Saved print settings keys
     private static final String KEY_SET_PAPER = "set_paper";
+    private static final String KEY_SET_MEDIA_KEYWORD = "set_media_keyword";
     private static final String KEY_SET_BORDERLESS = "set_borderless";
     private static final String KEY_SET_GRAYSCALE = "set_grayscale";
     private static final String KEY_SET_QUALITY = "set_quality";
@@ -168,6 +169,7 @@ public class LocalPrefs {
 
     public static class PrintSettings {
         public int paper = 0;
+        public String mediaKeyword = "";
         public boolean borderless = false;
         public boolean grayscale = false;
         public int qualityIdx = 1;
@@ -261,6 +263,7 @@ public class LocalPrefs {
                 JSONObject root = new JSONObject(sp.getString(KEY_SETTINGS_BY_PRINTER, "{}"));
                 JSONObject o = new JSONObject();
                 o.put("paper", s.paper);
+                o.put("mediaKeyword", s.mediaKeyword == null ? "" : s.mediaKeyword);
                 o.put("borderless", s.borderless);
                 o.put("grayscale", s.grayscale);
                 o.put("qualityIdx", s.qualityIdx);
@@ -289,6 +292,7 @@ public class LocalPrefs {
                 if (o != null) {
                     PrintSettings s = new PrintSettings();
                     s.paper = o.optInt("paper", 0);
+                    s.mediaKeyword = o.optString("mediaKeyword", "");
                     s.borderless = o.optBoolean("borderless", false);
                     s.grayscale = o.optBoolean("grayscale", false);
                     s.qualityIdx = o.optInt("qualityIdx", 1);
@@ -311,6 +315,7 @@ public class LocalPrefs {
         synchronized (LOCK) {
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                     .putInt(KEY_SET_PAPER, s.paper)
+                    .putString(KEY_SET_MEDIA_KEYWORD, s.mediaKeyword == null ? "" : s.mediaKeyword)
                     .putBoolean(KEY_SET_BORDERLESS, s.borderless)
                     .putBoolean(KEY_SET_GRAYSCALE, s.grayscale)
                     .putInt(KEY_SET_QUALITY, s.qualityIdx)
@@ -330,6 +335,7 @@ public class LocalPrefs {
             SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             PrintSettings s = new PrintSettings();
             s.paper = sp.getInt(KEY_SET_PAPER, 0);
+            s.mediaKeyword = sp.getString(KEY_SET_MEDIA_KEYWORD, "");
             s.borderless = sp.getBoolean(KEY_SET_BORDERLESS, false);
             s.grayscale = sp.getBoolean(KEY_SET_GRAYSCALE, false);
             s.qualityIdx = sp.getInt(KEY_SET_QUALITY, 1);

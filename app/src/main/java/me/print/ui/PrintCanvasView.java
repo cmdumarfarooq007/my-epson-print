@@ -23,6 +23,8 @@ import me.print.print.PrintHelper;
 public class PrintCanvasView extends View {
     private Bitmap bitmap;
     private int paper = PrintHelper.PAPER_A4;
+    private int customWidthPts = 0;
+    private int customHeightPts = 0;
     private boolean borderless = false;
     private boolean grayscale = false;
     private boolean isLandscapePage = false;
@@ -129,6 +131,14 @@ public class PrintCanvasView extends View {
 
     public void setPaper(int paper) {
         this.paper = paper;
+        this.customWidthPts = 0;
+        this.customHeightPts = 0;
+        invalidate();
+    }
+
+    public void setCustomPageSizePts(int widthPts, int heightPts) {
+        this.customWidthPts = widthPts;
+        this.customHeightPts = heightPts;
         invalidate();
     }
 
@@ -176,7 +186,9 @@ public class PrintCanvasView extends View {
     }
 
     public int[] getPageSizePts() {
-        int[] sz = PrintHelper.getPageSizePts(paper);
+        int[] sz = (customWidthPts > 0 && customHeightPts > 0)
+                ? new int[]{customWidthPts, customHeightPts}
+                : PrintHelper.getPageSizePts(paper);
         if (isLandscapePage && sz[0] < sz[1]) {
             return new int[]{sz[1], sz[0]};
         }

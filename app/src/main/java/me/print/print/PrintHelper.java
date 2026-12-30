@@ -49,6 +49,16 @@ public class PrintHelper {
         }
     }
 
+    public static int[] getPageSizePts(String mediaKeyword, int fallbackPaper) {
+        PaperSizeMapper.PaperOption opt = PaperSizeMapper.resolveOption(mediaKeyword, fallbackPaper);
+        return new int[]{opt.widthPts, opt.heightPts};
+    }
+
+    public static String getIppMediaKeyword(String mediaKeyword, int fallbackPaper) {
+        PaperSizeMapper.PaperOption opt = PaperSizeMapper.resolveOption(mediaKeyword, fallbackPaper);
+        return opt.keyword;
+    }
+
     public static String getIppMediaKeyword(int paper) {
         switch (paper) {
             case PAPER_LETTER: return "na_letter_8.5x11in";

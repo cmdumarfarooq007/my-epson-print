@@ -334,8 +334,9 @@ public class PrintActivity extends AppCompatActivity {
     }
 
     private void updatePaperBadge() {
-        String label = PAPER_LABELS[settings.paper];
-        txtPaperBadge.setText(label);
+        me.print.print.PaperSizeMapper.PaperOption opt =
+                me.print.print.PaperSizeMapper.resolveOption(settings.mediaKeyword, settings.paper);
+        txtPaperBadge.setText(opt.label);
     }
 
     private Bitmap makeThumb(Bitmap src) {
@@ -477,7 +478,10 @@ public class PrintActivity extends AppCompatActivity {
         final float rCx = restoredCx, rCy = restoredCy, rWf = restoredWf;
         hasRestoredCanvasPlacement = false;
 
+        me.print.print.PaperSizeMapper.PaperOption pOpt =
+                me.print.print.PaperSizeMapper.resolveOption(settings.mediaKeyword, settings.paper);
         printCanvas.setPaper(settings.paper);
+        printCanvas.setCustomPageSizePts(pOpt.widthPts, pOpt.heightPts);
         printCanvas.setBorderless(settings.borderless);
         printCanvas.setGrayscale(settings.grayscale);
 
@@ -1150,7 +1154,7 @@ public class PrintActivity extends AppCompatActivity {
         IppClient.PrintOptions opts = new IppClient.PrintOptions();
         opts.jobName = isPdf ? "PDF Document" : "Photo Print";
         opts.copies = copies;
-        opts.media = PrintHelper.getIppMediaKeyword(settings.paper);
+        opts.media = PrintHelper.getIppMediaKeyword(settings.mediaKeyword, settings.paper);
         opts.colorMode = settings.grayscale ? "monochrome" : "color";
         opts.sides = settings.duplexIdx == 1 ? "two-sided-long-edge"
                 : (settings.duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");

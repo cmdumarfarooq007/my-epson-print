@@ -523,10 +523,28 @@ public class PrintSettingsActivity extends AppCompatActivity {
             addRow("Printing Range", rangeLabel, v -> openPrintingRangeDialog());
         }
 
-        // 3. Paper Size (filtered to supported)
-        addFilteredRow("Paper Size", PAPER_LABELS,
-                new boolean[]{caps.supportsPaperIndex(0), caps.supportsPaperIndex(1), caps.supportsPaperIndex(2)},
-                settings.paper, w -> settings.paper = w);
+        // 3. Paper Size (dynamic full list from IPP media-supported via PaperSizeMapper)
+        List<me.print.print.PaperSizeMapper.PaperOption> paperOptions =
+                me.print.print.PaperSizeMapper.fromSupportedMedia(caps.supportedMedia);
+        String activeKw = (settings.mediaKeyword != null && !settings.mediaKeyword.trim().isEmpty())
+                ? settings.mediaKeyword
+                : me.print.print.PrintHelper.getIppMediaKeyword(settings.paper);
+        int curPaperIdx = me.print.print.PaperSizeMapper.indexForKeyword(paperOptions, activeKw);
+        String[] paperLabels = new String[paperOptions.size()];
+        for (int i = 0; i < paperOptions.size(); i++) {
+            paperLabels[i] = paperOptions.get(i).label;
+        }
+        if (paperOptions.size() > 1) {
+            addRow("Paper Size", paperLabels[curPaperIdx], v ->
+                    pick("Paper Size", paperLabels, curPaperIdx, which -> {
+                        me.print.print.PaperSizeMapper.PaperOption chosen = paperOptions.get(which);
+                        settings.mediaKeyword = chosen.keyword;
+                        settings.paper = me.print.print.PaperSizeMapper.legacyPaperIndex(chosen.keyword);
+                    }));
+        } else if (paperOptions.size() == 1) {
+            settings.mediaKeyword = paperOptions.get(0).keyword;
+            settings.paper = me.print.print.PaperSizeMapper.legacyPaperIndex(settings.mediaKeyword);
+        }
 
         // 4. Media Type (filtered to supported)
         addFilteredRow("Media Type", MEDIA_TYPE_LABELS,
@@ -567,18 +585,27 @@ public class PrintSettingsActivity extends AppCompatActivity {
         }
 
         if (!isPdf) {
-            addRow("Print Date", settings.printDate ? "On" : "Off", v -> {
-                settings.printDate = !settings.printDate;
-                renderRows();
-            });
-            addRow("Auto Correct", settings.autoCorrect ? "On" : "Off", v -> {
-                settings.autoCorrect = !settings.autoCorrect;
-                renderRows();
-            });
-            addRow("Sharpness", settings.sharpness ? "On" : "Off", v -> {
-                settings.sharpness = !settings.sharpness;
-                renderRows();
-            });
+            addSwitchRow("Print Date", settings.printDate,
+                    "Stamp today's date in the corner of printed photos",
+                    checked -> {
+                        settings.printDate = checked;
+                        String key = printer != null ? printer.getUniqueKey() : "";
+                        LocalPrefs.savePrintSettings(this, key, settings);
+                    });
+            addSwitchRow("Auto Correct", settings.autoCorrect,
+                    "Automatically enhance brightness and contrast",
+                    checked -> {
+                        settings.autoCorrect = checked;
+                        String key = printer != null ? printer.getUniqueKey() : "";
+                        LocalPrefs.savePrintSettings(this, key, settings);
+                    });
+            addSwitchRow("Sharpness", settings.sharpness,
+                    "Boost image crispness before printing",
+                    checked -> {
+                        settings.sharpness = checked;
+                        String key = printer != null ? printer.getUniqueKey() : "";
+                        LocalPrefs.savePrintSettings(this, key, settings);
+                    });
         }
         // Remove trailing divider so the bottom edge of the rounded card stays clean
         int count = list.getChildCount();
@@ -729,6 +756,48 @@ public class PrintSettingsActivity extends AppCompatActivity {
         v.setTextSize(14.5f);
         v.setMaxLines(1);
         row.addView(v);
+
+        list.addView(row);
+        addDivider();
+    }
+
+    private interface SwitchCallback {
+        void onToggle(boolean checked);
+    }
+
+    private void addSwitchRow(String title, boolean initialChecked, String tooltipText, SwitchCallback cb) {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundColor(Color.WHITE);
+        row.setPadding((int) (16 * d), (int) (10 * d), (int) (12 * d), (int) (10 * d));
+        row.setMinimumHeight((int) (50 * d));
+        row.setClickable(false);
+        row.setFocusable(false);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(Color.BLACK);
+        t.setTextSize(15.5f);
+        t.setTypeface(null, Typeface.BOLD);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        androidx.appcompat.widget.SwitchCompat sw = new androidx.appcompat.widget.SwitchCompat(this);
+        sw.setChecked(initialChecked);
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{-android.R.attr.state_checked}
+        };
+        android.content.res.ColorStateList thumbColors = new android.content.res.ColorStateList(
+                states, new int[]{Color.parseColor("#002B80"), Color.WHITE});
+        android.content.res.ColorStateList trackColors = new android.content.res.ColorStateList(
+                states, new int[]{Color.parseColor("#8CA8DB"), Color.parseColor("#CBD5E1")});
+        sw.setThumbTintList(thumbColors);
+        sw.setTrackTintList(trackColors);
+        me.print.ui.UiTooltips.set(sw, tooltipText);
+        sw.setOnCheckedChangeListener((buttonView, isChecked) -> cb.onToggle(isChecked));
+        row.addView(sw);
 
         list.addView(row);
         addDivider();
