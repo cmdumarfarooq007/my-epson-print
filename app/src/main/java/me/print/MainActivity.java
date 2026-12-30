@@ -128,7 +128,15 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.cardPrintPhoto).setOnClickListener(v ->
                 photoPicker.launch(new String[]{"image/*"}));
         findViewById(R.id.cardPrintPdf).setOnClickListener(v ->
-                pdfPicker.launch(new String[]{"application/pdf"}));
+                pdfPicker.launch(new String[]{
+                        "application/pdf",
+                        me.print.print.OfficeConverter.MIME_DOCX,
+                        me.print.print.OfficeConverter.MIME_XLSX,
+                        me.print.print.OfficeConverter.MIME_PPTX,
+                        me.print.print.OfficeConverter.MIME_DOC,
+                        me.print.print.OfficeConverter.MIME_XLS,
+                        me.print.print.OfficeConverter.MIME_PPT
+                }));
         findViewById(R.id.cardScan).setOnClickListener(v -> {
             if (!ensurePrinterSelected()) return;
             Intent i = new Intent(this, ScanActivity.class);

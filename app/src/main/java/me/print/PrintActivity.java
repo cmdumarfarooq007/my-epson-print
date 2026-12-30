@@ -35,10 +35,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import me.print.model.PhotoItem;
+import me.print.model.PrinterAlertMapper;
 import me.print.model.PrinterInfo;
 import me.print.net.IppClient;
 import me.print.net.LocalPrefs;
 import me.print.net.PrinterWifiHelper;
+import me.print.print.OfficeConverter;
 import me.print.print.PdfPasswordHelper;
 import me.print.print.PrintHelper;
 import me.print.print.PrintProgressMath;
@@ -47,12 +50,14 @@ import me.print.ui.PrintCanvasView;
 public class PrintActivity extends AppCompatActivity {
     private Uri fileUri;
     private File tempUnlockedPdf;
+    private File tempOfficePdf;
     private boolean isPdf = false;
+    private boolean isOfficeDoc = false;
+    private String incomingMime = "";
     private PrinterInfo printer;
     private Bitmap loadedBitmap;
-    // Memory-safe: store lightweight URIs + rotation degrees + small thumbnails instead of full-res Bitmaps
-    private final ArrayList<Uri> photoUris = new ArrayList<>();
-    private final ArrayList<Integer> photoRotations = new ArrayList<>();
+    // Memory-safe: store lightweight PhotoItem metadata + small thumbnails instead of full-res Bitmaps
+    private final ArrayList<PhotoItem> photoItems = new ArrayList<>();
     private final List<Bitmap> thumbCache = new ArrayList<>();
     private final List<Uri> extraPhotoUris = new ArrayList<>();
     private int activePhotoIdx = 0;
@@ -74,7 +79,7 @@ public class PrintActivity extends AppCompatActivity {
     private View layoutFilmstripBar, btnPrevPage, btnNextPage;
     private LinearLayout layoutThumbnails;
     private TextView txtScreenTitle, txtPaperBadge, txtPrintStatus, txtThumbCount;
-    private TextView btnClear, btnRotatePhoto;
+    private TextView btnClear, btnRotatePhoto, btnPhotoLeft, btnPhotoRight, btnPhotoCopies;
     private Button btnPrint;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -135,6 +140,9 @@ public class PrintActivity extends AppCompatActivity {
         txtThumbCount = findViewById(R.id.txtThumbCount);
         btnClear = findViewById(R.id.btnClear);
         btnRotatePhoto = findViewById(R.id.btnRotatePhoto);
+        btnPhotoLeft = findViewById(R.id.btnPhotoLeft);
+        btnPhotoRight = findViewById(R.id.btnPhotoRight);
+        btnPhotoCopies = findViewById(R.id.btnPhotoCopies);
         btnPrint = findViewById(R.id.btnPrint);
 
         resolveIntent(getIntent());
@@ -152,14 +160,13 @@ public class PrintActivity extends AppCompatActivity {
                 finish();
                 return;
             }
-            if (photoUris.size() > 1) {
-                photoUris.remove(activePhotoIdx);
-                if (activePhotoIdx < photoRotations.size()) photoRotations.remove(activePhotoIdx);
+            if (photoItems.size() > 1) {
+                photoItems.remove(activePhotoIdx);
                 if (activePhotoIdx < thumbCache.size()) {
                     Bitmap t = thumbCache.remove(activePhotoIdx);
                     if (t != null && !t.isRecycled()) t.recycle();
                 }
-                if (activePhotoIdx >= photoUris.size()) activePhotoIdx = photoUris.size() - 1;
+                if (activePhotoIdx >= photoItems.size()) activePhotoIdx = photoItems.size() - 1;
                 updatePaperBadge();
                 refreshPhotoCanvas();
                 renderFilmstrip();
@@ -169,11 +176,10 @@ public class PrintActivity extends AppCompatActivity {
         });
 
         btnRotatePhoto.setOnClickListener(v -> {
-            if (photoUris.isEmpty()) return;
-            int idx = Math.max(0, Math.min(activePhotoIdx, photoUris.size() - 1));
-            int curDeg = idx < photoRotations.size() ? photoRotations.get(idx) : 0;
-            int newDeg = (curDeg + 90) % 360;
-            if (idx < photoRotations.size()) photoRotations.set(idx, newDeg);
+            if (photoItems.isEmpty()) return;
+            saveCurrentCanvasTransform();
+            int idx = Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1));
+            photoItems.get(idx).rotate90();
             if (idx < thumbCache.size() && thumbCache.get(idx) != null) {
                 Bitmap tb = thumbCache.get(idx);
                 Matrix m = new Matrix();
@@ -184,6 +190,10 @@ public class PrintActivity extends AppCompatActivity {
             refreshPhotoCanvas();
             renderFilmstrip();
         });
+
+        btnPhotoLeft.setOnClickListener(v -> moveActivePhoto(-1));
+        btnPhotoRight.setOnClickListener(v -> moveActivePhoto(1));
+        btnPhotoCopies.setOnClickListener(v -> showPhotoCopiesDialog());
 
         findViewById(R.id.btnPrevPage).setOnClickListener(v -> {
             if (currentPdfPage > 0) {
@@ -219,14 +229,15 @@ public class PrintActivity extends AppCompatActivity {
             photosPerPage = savedInstanceState.getInt("state_nup", photosPerPage);
             ArrayList<String> savedUris = savedInstanceState.getStringArrayList("state_photo_uris");
             ArrayList<Integer> savedRots = savedInstanceState.getIntegerArrayList("state_photo_rots");
+            ArrayList<Integer> savedCopies = savedInstanceState.getIntegerArrayList("state_photo_copies");
             if (savedUris != null && !savedUris.isEmpty()) {
                 extraPhotoUris.clear();
+                photoItems.clear();
                 for (int i = 0; i < savedUris.size(); i++) {
                     extraPhotoUris.add(Uri.parse(savedUris.get(i)));
-                }
-                photoRotations.clear();
-                if (savedRots != null) {
-                    photoRotations.addAll(savedRots);
+                    int rot = (savedRots != null && i < savedRots.size()) ? savedRots.get(i) : 0;
+                    int cp = (savedCopies != null && i < savedCopies.size()) ? savedCopies.get(i) : 1;
+                    photoItems.add(new PhotoItem(savedUris.get(i), rot, cp));
                 }
             }
             if (savedInstanceState.containsKey("state_cx")) {
@@ -276,14 +287,25 @@ public class PrintActivity extends AppCompatActivity {
             }
         } else if (Intent.ACTION_SEND.equals(action)) {
             fileUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-            String type = intent.getType();
-            isPdf = isPdfMimeOrUri(type, fileUri);
+            incomingMime = intent.getType() == null ? "" : intent.getType();
+            isOfficeDoc = isOfficeMimeOrUri(incomingMime, fileUri);
+            isPdf = isOfficeDoc || isPdfMimeOrUri(incomingMime, fileUri);
         } else {
             // ACTION_VIEW ("Open with") or internal launch
             fileUri = intent.getData();
-            String type = intent.getType();
-            isPdf = intent.getBooleanExtra("isPdf", false) || isPdfMimeOrUri(type, fileUri);
+            incomingMime = intent.getType() == null ? "" : intent.getType();
+            isOfficeDoc = isOfficeMimeOrUri(incomingMime, fileUri);
+            isPdf = isOfficeDoc || intent.getBooleanExtra("isPdf", false) || isPdfMimeOrUri(incomingMime, fileUri);
         }
+    }
+
+    private boolean isOfficeMimeOrUri(String mime, Uri uri) {
+        String s = uri == null ? "" : uri.toString();
+        String resolved = mime;
+        if ((resolved == null || resolved.isEmpty()) && uri != null) {
+            try { resolved = getContentResolver().getType(uri); } catch (Exception ignored) {}
+        }
+        return OfficeConverter.isOfficeMimeOrName(resolved, s);
     }
 
     private boolean isPdfMimeOrUri(String mime, Uri uri) {
@@ -314,9 +336,10 @@ public class PrintActivity extends AppCompatActivity {
     }
 
     private Bitmap decodePhotoAt(int idx, int maxDim) throws Exception {
-        Uri u = photoUris.get(idx);
+        PhotoItem item = photoItems.get(idx);
+        Uri u = Uri.parse(item.uriString);
         Bitmap b = PrintHelper.decodeBitmap(this, u, maxDim);
-        int deg = idx < photoRotations.size() ? photoRotations.get(idx) : 0;
+        int deg = item.rotationDeg;
         if (deg != 0 && b != null) {
             Matrix m = new Matrix();
             m.postRotate(deg);
@@ -327,6 +350,50 @@ public class PrintActivity extends AppCompatActivity {
         return b;
     }
 
+    private void saveCurrentCanvasTransform() {
+        if (isPdf || printCanvas == null || photoItems.isEmpty()) return;
+        int idx = Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1));
+        PhotoItem cur = photoItems.get(idx);
+        cur.centerXNorm = printCanvas.getCenterXNorm();
+        cur.centerYNorm = printCanvas.getCenterYNorm();
+        cur.widthFrac = printCanvas.getWidthFrac();
+    }
+
+    private void moveActivePhoto(int delta) {
+        if (photoItems.size() <= 1) return;
+        saveCurrentCanvasTransform();
+        int next = PhotoItem.move(photoItems, activePhotoIdx, delta);
+        if (next == activePhotoIdx) return;
+        if (activePhotoIdx < thumbCache.size() && next < thumbCache.size()) {
+            java.util.Collections.swap(thumbCache, activePhotoIdx, next);
+        }
+        activePhotoIdx = next;
+        renderFilmstrip();
+    }
+
+    private void showPhotoCopiesDialog() {
+        if (photoItems.isEmpty()) return;
+        int idx = Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1));
+        final PhotoItem item = photoItems.get(idx);
+        final EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(item.copies));
+        input.selectAll();
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Copies for Photo " + (idx + 1))
+                .setMessage("Enter copies (1–99) for this photo.")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Set", (d, w) -> {
+                    try {
+                        int val = Integer.parseInt(input.getText().toString().trim());
+                        item.setCopies(val);
+                    } catch (Exception ignored) {}
+                    renderFilmstrip();
+                })
+                .show();
+    }
+
     private void addExtraPhoto(Uri uri) {
         executor.execute(() -> {
             try {
@@ -334,10 +401,9 @@ public class PrintActivity extends AppCompatActivity {
                     getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 } catch (Exception ignored) {}
                 Bitmap thumb = PrintHelper.decodeBitmap(this, uri, 200);
-                photoUris.add(uri);
-                photoRotations.add(0);
+                photoItems.add(new PhotoItem(uri.toString(), 0, 1));
                 thumbCache.add(thumb);
-                activePhotoIdx = photoUris.size() - 1;
+                activePhotoIdx = photoItems.size() - 1;
                 mainHandler.post(() -> {
                     updatePaperBadge();
                     refreshPhotoCanvas();
@@ -355,7 +421,7 @@ public class PrintActivity extends AppCompatActivity {
         int w = (int) (74 * d);
         int h = (int) (54 * d);
         int m = (int) (4 * d);
-        for (int i = 0; i < photoUris.size(); i++) {
+        for (int i = 0; i < photoItems.size(); i++) {
             final int idx = i;
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -365,8 +431,13 @@ public class PrintActivity extends AppCompatActivity {
             iv.setBackgroundColor(i == activePhotoIdx ? Color.parseColor("#4D79FF") : Color.parseColor("#555555"));
             iv.setOnClickListener(v -> {
                 if (activePhotoIdx == idx) return;
+                saveCurrentCanvasTransform();
                 activePhotoIdx = idx;
-                hasRestoredCanvasPlacement = false;
+                PhotoItem target = photoItems.get(idx);
+                hasRestoredCanvasPlacement = true;
+                restoredCx = target.centerXNorm;
+                restoredCy = target.centerYNorm;
+                restoredWf = target.widthFrac;
                 refreshPhotoCanvas();
                 renderFilmstrip();
             });
@@ -375,12 +446,19 @@ public class PrintActivity extends AppCompatActivity {
             iv.setLayoutParams(lp);
             layoutThumbnails.addView(iv);
         }
-        txtThumbCount.setText((activePhotoIdx + 1) + "/" + Math.max(1, photoUris.size()));
+        boolean multi = photoItems.size() > 1;
+        btnPhotoLeft.setVisibility(multi ? View.VISIBLE : View.GONE);
+        btnPhotoRight.setVisibility(multi ? View.VISIBLE : View.GONE);
+        if (!photoItems.isEmpty()) {
+            int curCopies = photoItems.get(Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1))).copies;
+            btnPhotoCopies.setText(curCopies + "x");
+        }
+        txtThumbCount.setText((activePhotoIdx + 1) + "/" + Math.max(1, photoItems.size()));
     }
 
     private void refreshPhotoCanvas() {
-        if (photoUris.isEmpty()) return;
-        activePhotoIdx = Math.max(0, Math.min(activePhotoIdx, photoUris.size() - 1));
+        if (photoItems.isEmpty()) return;
+        activePhotoIdx = Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1));
         final int targetIdx = activePhotoIdx;
         final int curNup = photosPerPage;
         final boolean restorePlacement = hasRestoredCanvasPlacement;
@@ -394,12 +472,12 @@ public class PrintActivity extends AppCompatActivity {
         executor.execute(() -> {
             try {
                 final Bitmap rendered;
-                if (curNup == 1 || photoUris.size() == 1) {
+                if (curNup == 1 || photoItems.size() == 1) {
                     Bitmap full = decodePhotoAt(targetIdx, 1800);
                     rendered = PrintHelper.applyPhotoEffects(
                             full, settings.autoCorrect, settings.sharpness, settings.printDate);
                 } else {
-                    int end = Math.min(curNup, photoUris.size());
+                    int end = Math.min(curNup, photoItems.size());
                     List<Bitmap> chunk = new ArrayList<>();
                     for (int i = 0; i < end; i++) {
                         chunk.add(decodePhotoAt(i, 900));
@@ -435,28 +513,68 @@ public class PrintActivity extends AppCompatActivity {
             btnPrint.setEnabled(false);
             return;
         }
+        if (isOfficeDoc && tempOfficePdf == null) {
+            txtPrintStatus.setVisibility(View.VISIBLE);
+            txtPrintStatus.setText("Converting Office document locally...");
+            final Uri sourceUri = fileUri;
+            final String mime = incomingMime;
+            executor.execute(() -> {
+                try {
+                    File pdfFile = OfficeConverter.convertToTempPdf(this, sourceUri, mime);
+                    tempOfficePdf = pdfFile;
+                    fileUri = Uri.fromFile(pdfFile);
+                    mainHandler.post(() -> {
+                        if (isFinishing()) return;
+                        txtPrintStatus.setText("Converted locally to PDF");
+                        renderPdfPreviewPage(0);
+                    });
+                } catch (Exception e) {
+                    mainHandler.post(() -> {
+                        if (isFinishing()) return;
+                        btnPrint.setEnabled(false);
+                        new MaterialAlertDialogBuilder(this)
+                                .setTitle("Cannot Convert Document")
+                                .setMessage(e.getMessage() != null
+                                        ? e.getMessage()
+                                        : "This Office document format cannot be converted locally.")
+                                .setPositiveButton("Open in Another App", (d, w) -> {
+                                    try {
+                                        Intent view = new Intent(Intent.ACTION_VIEW);
+                                        view.setDataAndType(sourceUri, mime.isEmpty() ? "*/*" : mime);
+                                        view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                        startActivity(Intent.createChooser(view, "Open document"));
+                                    } catch (Exception ex) {
+                                        Toast.makeText(this, "No app available to open this file", Toast.LENGTH_SHORT).show();
+                                    }
+                                    finish();
+                                })
+                                .setNegativeButton("Close", (d, w) -> finish())
+                                .show();
+                    });
+                }
+            });
+            return;
+        }
         if (isPdf) {
             renderPdfPreviewPage(currentPdfPage);
         } else {
             executor.execute(() -> {
                 try {
-                    boolean keepRots = !photoRotations.isEmpty()
-                            && photoRotations.size() == (!extraPhotoUris.isEmpty() ? extraPhotoUris.size() : 1);
-                    photoUris.clear();
+                    boolean keepItems = !photoItems.isEmpty()
+                            && photoItems.size() == (!extraPhotoUris.isEmpty() ? extraPhotoUris.size() : 1);
                     for (Bitmap t : thumbCache) {
                         if (t != null && !t.isRecycled()) t.recycle();
                     }
                     thumbCache.clear();
-                    if (!keepRots) photoRotations.clear();
+                    if (!keepItems) photoItems.clear();
 
                     List<Uri> sourceUris = !extraPhotoUris.isEmpty()
                             ? extraPhotoUris : java.util.Collections.singletonList(fileUri);
                     for (int i = 0; i < sourceUris.size(); i++) {
                         Uri u = sourceUris.get(i);
-                        photoUris.add(u);
-                        if (!keepRots) photoRotations.add(0);
+                        if (!keepItems) photoItems.add(new PhotoItem(u.toString(), 0, 1));
                         Bitmap thumb = PrintHelper.decodeBitmap(this, u, 200);
-                        int deg = i < photoRotations.size() ? photoRotations.get(i) : 0;
+                        int deg = photoItems.get(i).rotationDeg;
                         if (deg != 0 && thumb != null) {
                             Matrix m = new Matrix();
                             m.postRotate(deg);
@@ -466,7 +584,7 @@ public class PrintActivity extends AppCompatActivity {
                         }
                         thumbCache.add(thumb);
                     }
-                    activePhotoIdx = Math.max(0, Math.min(activePhotoIdx, photoUris.size() - 1));
+                    activePhotoIdx = Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1));
                     mainHandler.post(() -> {
                         refreshPhotoCanvas();
                         renderFilmstrip();
@@ -630,12 +748,12 @@ public class PrintActivity extends AppCompatActivity {
             if ("All".equalsIgnoreCase(range)) return raw;
             List<Integer> selected = PrintHelper.parsePageRange(range, total);
             return PrintHelper.extractPdfPages(this, raw, selected);
-        } else if (photosPerPage > 1 && photoUris.size() > 1) {
+        } else if (photosPerPage > 1 && photoItems.size() > 1) {
             // Print ALL N-up sheets (decode only 2 or 4 photos per chunk, recycle immediately)
             List<byte[]> sheetJpgs = new ArrayList<>();
             int[] sz = printCanvas.getPageSizePts();
-            for (int start = 0; start < photoUris.size(); start += photosPerPage) {
-                int end = Math.min(start + photosPerPage, photoUris.size());
+            for (int start = 0; start < photoItems.size(); start += photosPerPage) {
+                int end = Math.min(start + photosPerPage, photoItems.size());
                 List<Bitmap> chunk = new ArrayList<>();
                 for (int i = start; i < end; i++) chunk.add(decodePhotoAt(i, 1600));
                 Bitmap sheet = PrintHelper.renderNupSheet(chunk, photosPerPage, sz[0], sz[1], settings.borderless, settings.grayscale);
@@ -646,10 +764,11 @@ public class PrintActivity extends AppCompatActivity {
                 sheet.recycle();
             }
             return PrintHelper.mergeImagesToPdf(sheetJpgs);
-        } else if (photosPerPage == 1 && photoUris.size() > 1) {
+        } else if (photosPerPage == 1 && photoItems.size() > 1) {
             List<byte[]> jpgs = new ArrayList<>();
             int[] sz = printCanvas.getPageSizePts();
-            for (int i = 0; i < photoUris.size(); i++) {
+            for (int i = 0; i < photoItems.size(); i++) {
+                PhotoItem item = photoItems.get(i);
                 Bitmap orig = decodePhotoAt(i, 2200);
                 Bitmap eff = PrintHelper.applyPhotoEffects(orig, settings.autoCorrect, settings.sharpness, settings.printDate);
                 float margin = settings.borderless ? 0f : 24f;
@@ -659,7 +778,8 @@ public class PrintActivity extends AppCompatActivity {
                 float dw = eff.getWidth() * sc;
                 float dh = eff.getHeight() * sc;
                 RectF dst = new RectF((sz[0] - dw) / 2f, (sz[1] - dh) / 2f, (sz[0] + dw) / 2f, (sz[1] + dh) / 2f);
-                jpgs.add(PrintHelper.renderBitmapToJpegPlaced(eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale));
+                byte[] jpg = PrintHelper.renderBitmapToJpegPlaced(eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale);
+                for (int c = 0; c < item.copies; c++) jpgs.add(jpg);
                 if (eff != orig) orig.recycle();
                 eff.recycle();
             }
@@ -892,6 +1012,16 @@ public class PrintActivity extends AppCompatActivity {
         txtPct.setPadding(0, (int) (4 * d), 0, 0);
         box.addView(txtPct);
 
+        // Live mid-job printer alert banner (amber warning / red blocking alert)
+        TextView txtAlertBanner = new TextView(this);
+        txtAlertBanner.setVisibility(View.GONE);
+        txtAlertBanner.setTextSize(12.5f);
+        txtAlertBanner.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = (int) (10 * d);
+        box.addView(txtAlertBanner, alp);
+
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AtomicBoolean cancelAttempted = new AtomicBoolean(false);
         final AtomicBoolean cancelConfirmed = new AtomicBoolean(false);
@@ -1024,13 +1154,34 @@ public class PrintActivity extends AppCompatActivity {
                 int jobPageCount = 1;
                 int pollBasePct = 85;
 
-                if (!isPdf && photosPerPage > 1 && photoUris.size() > 1) {
+                me.print.model.PrinterCapabilities cachedCaps =
+                        LocalPrefs.loadCapabilities(this, targetPrinter.getUniqueKey());
+                boolean useCreateJob = cachedCaps != null && cachedCaps.supportsCreateJobAndSendDocument();
+
+                if (!isPdf && photosPerPage > 1 && photoItems.size() > 1) {
                     // Print ALL sheets for 2-up and 4-up layouts (decode only current chunk)
                     res = new IppClient.PrintResult();
                     int[] sz = printCanvas.getPageSizePts();
-                    int totalSheets = (photoUris.size() + photosPerPage - 1) / photosPerPage;
+                    int totalSheets = (photoItems.size() + photosPerPage - 1) / photosPerPage;
                     jobPageCount = totalSheets;
                     pollBasePct = 90;
+                    int containerJobId = -1;
+                    if (useCreateJob && settings.duplexIdx == 0) {
+                        IppClient.PrintOptions cjOpts = new IppClient.PrintOptions();
+                        cjOpts.jobName = "Photo Sheets (" + totalSheets + ")";
+                        cjOpts.copies = opts.copies;
+                        cjOpts.media = opts.media;
+                        cjOpts.sides = "one-sided";
+                        cjOpts.colorMode = opts.colorMode;
+                        cjOpts.quality = opts.quality;
+                        cjOpts.mediaType = opts.mediaType;
+                        cjOpts.mediaSource = opts.mediaSource;
+                        IppClient.PrintResult cj = IppClient.createJob(targetPrinter, cjOpts);
+                        if (cj.ok && cj.jobId > 0) {
+                            containerJobId = cj.jobId;
+                            onJobAccepted.onJobAccepted(cj.jobId, cj.jobUri);
+                        }
+                    }
                     for (int sIdx = 0; sIdx < totalSheets; sIdx++) {
                         if (cancelled.get()) break;
                         final int curSheet = sIdx + 1;
@@ -1040,7 +1191,7 @@ public class PrintActivity extends AppCompatActivity {
                         updateProgressUi.accept(new int[]{renderTotal, 5},
                                 "Preparing sheet " + curSheet + " of " + totalSheets + "...");
                         int start = sIdx * photosPerPage;
-                        int end = Math.min(start + photosPerPage, photoUris.size());
+                        int end = Math.min(start + photosPerPage, photoItems.size());
                         List<Bitmap> chunk = new ArrayList<>();
                         for (int ci = start; ci < end; ci++) chunk.add(decodePhotoAt(ci, 1600));
                         Bitmap sheet = PrintHelper.renderNupSheet(
@@ -1057,25 +1208,43 @@ public class PrintActivity extends AppCompatActivity {
                         IppClient.UploadProgress sheetUp = p -> updateProgressUi.accept(
                                 new int[]{PrintProgressMath.multiJobUploadTotal(sheetIdx, totalSheets, p), p},
                                 "Page " + curSheet + " of " + totalSheets + " — Uploading...");
-                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, sheetUp, cancelled, activeConn, onJobAccepted);
+                        if (containerJobId > 0) {
+                            res = IppClient.sendDocument(targetPrinter, containerJobId, jpegBytes,
+                                    "image/jpeg", sIdx == totalSheets - 1, sheetUp, cancelled, activeConn);
+                        } else {
+                            res = IppClient.printJob(targetPrinter, jpegBytes, opts, sheetUp, cancelled, activeConn, onJobAccepted);
+                        }
                         recordAndCancelIfNeeded.accept(res);
                         if (!res.ok || cancelled.get()) break;
                     }
-                } else if (!isPdf && photosPerPage == 1 && photoUris.size() > 1) {
-                    // Print EACH selected image on its OWN separate page (decode 1 photo at a time)
+                } else if (!isPdf && photosPerPage == 1 && (photoItems.size() > 1 || (!photoItems.isEmpty() && photoItems.get(0).copies > 1))) {
+                    // Print EACH selected image on its OWN separate page with its own copy count
+                    saveCurrentCanvasTransform();
                     res = new IppClient.PrintResult();
-                    int totalPhotos = photoUris.size();
-                    jobPageCount = totalPhotos;
+                    int totalPagesToSend = PhotoItem.totalCopies(photoItems);
+                    jobPageCount = totalPagesToSend;
                     pollBasePct = 90;
                     int[] sz = printCanvas.getPageSizePts();
-                    for (int i = 0; i < totalPhotos; i++) {
-                        if (cancelled.get()) break;
-                        final int cur = i + 1;
-                        final int photoIdx = i;
-                        currentTotalHeader[0] = "Total · Page " + cur + " of " + totalPhotos;
-                        int renderTotal = PrintProgressMath.multiJobRenderTotal(photoIdx, totalPhotos);
-                        updateProgressUi.accept(new int[]{renderTotal, 5},
-                                "Preparing photo " + cur + " of " + totalPhotos + "...");
+                    int containerJobId = -1;
+                    if (useCreateJob && settings.duplexIdx == 0) {
+                        IppClient.PrintOptions cjOpts = new IppClient.PrintOptions();
+                        cjOpts.jobName = "Photos (" + totalPagesToSend + ")";
+                        cjOpts.copies = 1;
+                        cjOpts.media = opts.media;
+                        cjOpts.sides = "one-sided";
+                        cjOpts.colorMode = opts.colorMode;
+                        cjOpts.quality = opts.quality;
+                        cjOpts.mediaType = opts.mediaType;
+                        cjOpts.mediaSource = opts.mediaSource;
+                        IppClient.PrintResult cj = IppClient.createJob(targetPrinter, cjOpts);
+                        if (cj.ok && cj.jobId > 0) {
+                            containerJobId = cj.jobId;
+                            onJobAccepted.onJobAccepted(cj.jobId, cj.jobUri);
+                        }
+                    }
+                    int sentIdx = 0;
+                    for (int i = 0; i < photoItems.size() && !cancelled.get(); i++) {
+                        PhotoItem item = photoItems.get(i);
                         Bitmap orig = decodePhotoAt(i, 2200);
                         Bitmap eff = PrintHelper.applyPhotoEffects(
                                 orig, settings.autoCorrect, settings.sharpness, settings.printDate);
@@ -1091,14 +1260,30 @@ public class PrintActivity extends AppCompatActivity {
                                 eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale);
                         if (eff != orig) orig.recycle();
                         eff.recycle();
-                        if (eff != orig && !eff.isRecycled()) eff.recycle();
-                        opts.documentFormat = "image/jpeg";
-                        opts.jobName = "Photo " + cur + "/" + totalPhotos;
-                        IppClient.UploadProgress photoUp = p -> updateProgressUi.accept(
-                                new int[]{PrintProgressMath.multiJobUploadTotal(photoIdx, totalPhotos, p), p},
-                                "Page " + cur + " of " + totalPhotos + " — Uploading...");
-                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, photoUp, cancelled, activeConn, onJobAccepted);
-                        recordAndCancelIfNeeded.accept(res);
+
+                        for (int c = 0; c < item.copies && !cancelled.get(); c++) {
+                            final int cur = sentIdx + 1;
+                            final int itemIdx = sentIdx;
+                            currentTotalHeader[0] = "Total · Page " + cur + " of " + totalPagesToSend;
+                            int renderTotal = PrintProgressMath.multiJobRenderTotal(itemIdx, totalPagesToSend);
+                            updateProgressUi.accept(new int[]{renderTotal, 5},
+                                    "Preparing photo " + cur + " of " + totalPagesToSend + "...");
+                            opts.documentFormat = "image/jpeg";
+                            opts.copies = 1;
+                            opts.jobName = "Photo " + cur + "/" + totalPagesToSend;
+                            IppClient.UploadProgress photoUp = p -> updateProgressUi.accept(
+                                    new int[]{PrintProgressMath.multiJobUploadTotal(itemIdx, totalPagesToSend, p), p},
+                                    "Page " + cur + " of " + totalPagesToSend + " — Uploading...");
+                            if (containerJobId > 0) {
+                                res = IppClient.sendDocument(targetPrinter, containerJobId, jpegBytes,
+                                        "image/jpeg", sentIdx == totalPagesToSend - 1, photoUp, cancelled, activeConn);
+                            } else {
+                                res = IppClient.printJob(targetPrinter, jpegBytes, opts, photoUp, cancelled, activeConn, onJobAccepted);
+                            }
+                            recordAndCancelIfNeeded.accept(res);
+                            if (!res.ok || cancelled.get()) break;
+                            sentIdx++;
+                        }
                         if (!res.ok || cancelled.get()) break;
                     }
                 } else if (!isPdf) {
@@ -1247,9 +1432,9 @@ public class PrintActivity extends AppCompatActivity {
 
                 if (res.ok && !cancelled.get()) {
                     LocalPrefs.updatePrinterMetadata(this, targetPrinter);
-                    if (fileUri != null && tempUnlockedPdf == null) {
+                    if (fileUri != null && tempUnlockedPdf == null && tempOfficePdf == null) {
                         LocalPrefs.PrintHistoryItem hist = new LocalPrefs.PrintHistoryItem();
-                        hist.title = isPdf ? "PDF Document" : ("Photo (" + Math.max(1, photoUris.size()) + ")");
+                        hist.title = isPdf ? "PDF Document" : ("Photo (" + Math.max(1, photoItems.size()) + ")");
                         String seg = fileUri.getLastPathSegment();
                         if (seg != null && !seg.trim().isEmpty()) hist.title = seg;
                         hist.uri = fileUri.toString();
@@ -1265,7 +1450,27 @@ public class PrintActivity extends AppCompatActivity {
                         updateProgressUi.accept(new int[]{pollBasePct, 100},
                                 "Processing on " + targetPrinter.getDisplayModel() + "...");
                         for (int attempt = 0; attempt < maxAttempts && !cancelled.get(); attempt++) {
-                            int st = IppClient.getJobState(targetPrinter, res.jobId);
+                            IppClient.JobAttributes attrs = IppClient.getJobAttributes(targetPrinter, res.jobId);
+                            int st = attrs.jobState;
+                            // Surface live printer/job alerts (Paper Out, Jam, Cover Open, Ink Low, Waste Full)
+                            List<String> combinedReasons = new ArrayList<>(attrs.jobStateReasons);
+                            if (attempt % 3 == 0) {
+                                PrinterInfo.PrinterStatus ps = IppClient.getPrinterStatus(targetPrinter);
+                                if (ps.ok && ps.stateReasons != null) combinedReasons.addAll(ps.stateReasons);
+                            }
+                            final PrinterAlertMapper.Alert alert = PrinterAlertMapper.mostSevere(combinedReasons);
+                            mainHandler.post(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                if (alert == null) {
+                                    txtAlertBanner.setVisibility(View.GONE);
+                                } else {
+                                    txtAlertBanner.setVisibility(View.VISIBLE);
+                                    txtAlertBanner.setText(alert.title + "\n" + alert.guidance);
+                                    txtAlertBanner.setBackgroundColor(Color.parseColor(alert.blocking ? "#FEE4E2" : "#FEF3C7"));
+                                    txtAlertBanner.setTextColor(Color.parseColor(alert.blocking ? "#B42318" : "#92400E"));
+                                }
+                            });
+
                             if (st == IppClient.JOB_STATE_COMPLETED) {
                                 confirmedCompleted = true;
                                 updateProgressUi.accept(new int[]{100, 100}, "Print complete!");
@@ -1279,10 +1484,17 @@ public class PrintActivity extends AppCompatActivity {
                                 jobStateUnknown = true;
                                 break;
                             }
-                            int pollPct = PrintProgressMath.pollTotal(pollBasePct, attempt, maxAttempts);
-                            String stageMsg = (st == IppClient.JOB_STATE_PENDING || st == IppClient.JOB_STATE_HELD)
-                                    ? "Waiting in queue on " + targetPrinter.getDisplayModel() + "..."
-                                    : "Printing on " + targetPrinter.getDisplayModel() + "...";
+                            int pollPct = PrintProgressMath.pollTotalWithImpressions(
+                                    pollBasePct, attrs.impressionsCompleted, jobPageCount, attempt, maxAttempts);
+                            String stageMsg;
+                            if (attrs.impressionsCompleted > 0 && jobPageCount > 1) {
+                                int shown = Math.min(attrs.impressionsCompleted, jobPageCount);
+                                stageMsg = "Printing page " + shown + " of " + jobPageCount + "...";
+                            } else if (st == IppClient.JOB_STATE_PENDING || st == IppClient.JOB_STATE_HELD) {
+                                stageMsg = "Waiting in queue on " + targetPrinter.getDisplayModel() + "...";
+                            } else {
+                                stageMsg = "Printing on " + targetPrinter.getDisplayModel() + "...";
+                            }
                             updateProgressUi.accept(new int[]{pollPct, 100}, stageMsg);
                             try { Thread.sleep(1500); } catch (InterruptedException ignored) { break; }
                         }
@@ -1370,11 +1582,18 @@ public class PrintActivity extends AppCompatActivity {
         outState.putInt("state_copies", copies);
         outState.putInt("state_active_photo", activePhotoIdx);
         outState.putInt("state_nup", photosPerPage);
-        if (!photoUris.isEmpty()) {
+        if (!photoItems.isEmpty()) {
             ArrayList<String> uriStrs = new ArrayList<>();
-            for (Uri u : photoUris) uriStrs.add(u.toString());
+            ArrayList<Integer> rots = new ArrayList<>();
+            ArrayList<Integer> cps = new ArrayList<>();
+            for (PhotoItem it : photoItems) {
+                uriStrs.add(it.uriString);
+                rots.add(it.rotationDeg);
+                cps.add(it.copies);
+            }
             outState.putStringArrayList("state_photo_uris", uriStrs);
-            outState.putIntegerArrayList("state_photo_rots", new ArrayList<>(photoRotations));
+            outState.putIntegerArrayList("state_photo_rots", rots);
+            outState.putIntegerArrayList("state_photo_copies", cps);
         }
         if (!isPdf && printCanvas != null) {
             outState.putFloat("state_cx", printCanvas.getCenterXNorm());
@@ -1427,10 +1646,12 @@ public class PrintActivity extends AppCompatActivity {
         super.onDestroy();
         executor.shutdownNow();
         cancelExecutor.shutdownNow();
-        // Keep unlocked temp PDF across rotation; wipe it when leaving PrintActivity for real
+        // Keep unlocked/office temp PDF across rotation; wipe when leaving PrintActivity for real
         if (!isChangingConfigurations()) {
             PdfPasswordHelper.deleteQuietly(tempUnlockedPdf);
             tempUnlockedPdf = null;
+            PdfPasswordHelper.deleteQuietly(tempOfficePdf);
+            tempOfficePdf = null;
         }
         for (Bitmap t : thumbCache) {
             if (t != null && !t.isRecycled()) t.recycle();
