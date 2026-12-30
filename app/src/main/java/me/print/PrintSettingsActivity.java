@@ -70,9 +70,6 @@ public class PrintSettingsActivity extends AppCompatActivity {
             "Automatic", "Cassette (Main)", "Rear Feed"
     };
     private static final String[] DUPLEX_LABELS = new String[]{"Off", "Long edge", "Short edge"};
-    private static final String[] NUP_LABELS = new String[]{
-            "1 photo / page (Separate)", "2 photos / page", "4 photos / page"
-    };
 
     private LinearLayout list;
     private LinearLayout cardsContainer;
@@ -116,7 +113,8 @@ public class PrintSettingsActivity extends AppCompatActivity {
         caps.clamp(settings);
 
         copies = getIntent().getIntExtra(EXTRA_COPIES, 1);
-        nUp = getIntent().getIntExtra(EXTRA_NUP, 1);
+        nUp = 1;
+        settings.useSystemPrint = false;
         isPdf = getIntent().getBooleanExtra(EXTRA_IS_PDF, false);
         pageCount = Math.max(1, getIntent().getIntExtra(EXTRA_PAGE_COUNT, 1));
         pageFrom = Math.max(1, Math.min(pageCount, getIntent().getIntExtra(EXTRA_PAGE_FROM, 1)));
@@ -448,11 +446,13 @@ public class PrintSettingsActivity extends AppCompatActivity {
 
     private void finishWithResult() {
         String key = printer != null ? printer.getUniqueKey() : "";
+        settings.useSystemPrint = false;
+        nUp = 1;
         caps.clamp(settings);
         LocalPrefs.savePrintSettings(this, key, settings);
         Intent data = new Intent();
         data.putExtra(EXTRA_COPIES, copies);
-        data.putExtra(EXTRA_NUP, nUp);
+        data.putExtra(EXTRA_NUP, 1);
         data.putExtra(EXTRA_PAGE_FROM, pageFrom);
         data.putExtra(EXTRA_PAGE_TO, pageTo);
         data.putExtra(EXTRA_PRINTER_KEY, key);
@@ -572,14 +572,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
                 settings.sharpness = !settings.sharpness;
                 renderRows();
             });
-            int nupIdx = nUp == 4 ? 2 : (nUp == 2 ? 1 : 0);
-            addRow("Photos / Page", NUP_LABELS[nupIdx], v ->
-                    pick("Photos / Page", NUP_LABELS, nupIdx, w -> nUp = (w == 2 ? 4 : (w == 1 ? 2 : 1))));
         }
-
-        addRow("Print Method", settings.useSystemPrint ? "Android Print Service" : "Direct Wi-Fi IPP", v ->
-                pick("Print Method", new String[]{"Direct Wi-Fi IPP", "Android Print Service"},
-                        settings.useSystemPrint ? 1 : 0, w -> settings.useSystemPrint = (w == 1)));
     }
 
     private void addFilteredRow(String title, String[] allLabels, boolean[] allowed,
