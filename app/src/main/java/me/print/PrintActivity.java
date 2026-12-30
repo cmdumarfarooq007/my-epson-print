@@ -1060,9 +1060,30 @@ public class PrintActivity extends AppCompatActivity {
                             ? pdfBytes
                             : PrintHelper.extractPdfPages(this, pdfBytes, selectedPages);
 
-                    opts.documentFormat = "application/pdf";
-                    res = IppClient.printJob(targetPrinter, jobPdf, opts, up, cancelled, activeConn, onJobAccepted);
-                    recordAndCancelIfNeeded.accept(res);
+                    // Check advertised document formats once so printers that don't support application/pdf
+                    // (like Epson EcoTank L6460 & L6390) go straight to streaming image/pwg-raster with zero wasted upload!
+                    boolean skipRawPdf = false;
+                    if (!cancelled.get()) {
+                        PrinterInfo.PrinterStatus caps = IppClient.getPrinterStatus(targetPrinter);
+                        if (caps.ok && !caps.supportedFormats.isEmpty()) {
+                            boolean hasPdf = false, hasPwg = false;
+                            for (String fmt : caps.supportedFormats) {
+                                if ("application/pdf".equalsIgnoreCase(fmt)) hasPdf = true;
+                                if ("image/pwg-raster".equalsIgnoreCase(fmt)) hasPwg = true;
+                            }
+                            skipRawPdf = !hasPdf && hasPwg;
+                        }
+                    }
+
+                    if (!skipRawPdf) {
+                        opts.documentFormat = "application/pdf";
+                        res = IppClient.printJob(targetPrinter, jobPdf, opts, up, cancelled, activeConn, onJobAccepted);
+                        recordAndCancelIfNeeded.accept(res);
+                    } else {
+                        res = new IppClient.PrintResult();
+                        res.ok = false;
+                        res.ippStatus = IppClient.IPP_FORMAT_NOT_SUPPORTED;
+                    }
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
                         // Try TRUE multi-page hardware DUPLEX via image/pwg-raster (PWG 5102.4)!
                         setProgress.accept(18, "Encoding pages for duplex print...");
