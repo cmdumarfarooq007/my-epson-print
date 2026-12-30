@@ -126,6 +126,69 @@ public class PrinterWifiHelper {
         return s;
     }
 
+    public static String getConnectedSsid(Context ctx) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            android.net.TransportInfo ti = caps.getTransportInfo();
+                            if (ti instanceof android.net.wifi.WifiInfo) {
+                                String s = cleanSsid(((android.net.wifi.WifiInfo) ti).getSSID());
+                                if (!s.isEmpty()) return s;
+                            }
+                        }
+                    }
+                }
+                for (Network n : cm.getAllNetworks()) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            android.net.TransportInfo ti = caps.getTransportInfo();
+                            if (ti instanceof android.net.wifi.WifiInfo) {
+                                String s = cleanSsid(((android.net.wifi.WifiInfo) ti).getSSID());
+                                if (!s.isEmpty()) return s;
+                            }
+                        }
+                    }
+                }
+            }
+            WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && wm.isWifiEnabled()) {
+                android.net.wifi.WifiInfo info = wm.getConnectionInfo();
+                if (info != null) {
+                    return cleanSsid(info.getSSID());
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private static String cleanSsid(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.startsWith("\"") && s.endsWith("\"") && s.length() >= 2) {
+            s = s.substring(1, s.length() - 1).trim();
+        }
+        if (s.isEmpty() || "<unknown ssid>".equalsIgnoreCase(s)) return "";
+        return s;
+    }
+
+    /**
+     * Returns true when connected to a normal router Wi-Fi (e.g. JioFiber),
+     * and false when connected to a DIRECT-*-EPSON* Wi-Fi Direct network or disconnected.
+     */
+    public static boolean isOnRouterWifi(Context ctx) {
+        if (!isWifiConnected(ctx)) return false;
+        String ssid = getConnectedSsid(ctx);
+        if (ssid.isEmpty()) return false;
+        return !isEpsonDirectSsid(ssid);
+    }
+
     public static boolean isWifiConnected(Context ctx) {
         try {
             WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);

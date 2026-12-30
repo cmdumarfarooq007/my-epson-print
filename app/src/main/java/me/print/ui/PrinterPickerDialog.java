@@ -21,6 +21,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -45,10 +46,10 @@ import me.print.net.PrinterWifiHelper;
  * Single shared boxy white/navy-rule printer picker dialog used across:
  * MainActivity, PrintSettingsActivity, ScanSettingsActivity, ScanActivity, and StatusActivity.
  *
- * Shows ONLY live discovered printers (live mDNS + live DIRECT-*-EPSON* Wi-Fi Direct SSIDs),
- * keeps saved printers strictly as metadata (password, TLS pin key, custom name),
- * highlights the selected/active printer, and provides the horizontal
- * ENTER IP | MANAGE SAVED | CLOSE bar.
+ * - Strictly separates Router Wi-Fi (LAN/mDNS only) vs Wi-Fi Direct (DIRECT-*-EPSON* + active mDNS).
+ * - Filters to "My Printers only" by default (saved SSID/host, or L6460/L6390 fallback if none saved);
+ *   toggleable via "Show All Nearby Printers" inside MANAGE SAVED.
+ * - Includes a crisp spinning Refresh button in the header.
  */
 public final class PrinterPickerDialog {
 
@@ -75,26 +76,38 @@ public final class PrinterPickerDialog {
         PrinterDiscovery discovery = new PrinterDiscovery(activity);
         ExecutorService probePool = Executors.newFixedThreadPool(4);
 
-        // Saved printers kept strictly as metadata (password, TLS pin key, custom name)
         List<PrinterInfo> savedPrinters = LocalPrefs.loadAllPrinters(activity);
+        boolean showAllNearby = LocalPrefs.isShowAllNearbyPrinters(activity);
         List<PrinterInfo> liveList = new ArrayList<>();
         Map<String, String> liveStatusMap = new HashMap<>();
         final String[] selectedKey = new String[]{
                 activePrinter != null ? activePrinter.getUniqueKey() : ""
         };
+        final boolean[] onRouterWifi = new boolean[]{PrinterWifiHelper.isOnRouterWifi(activity)};
 
         boolean hasLocPerm = PrinterWifiHelper.hasLocationPermission(activity);
         boolean locEnabled = PrinterWifiHelper.isLocationEnabled(activity);
 
         View dialogView = LayoutInflater.from(activity).inflate(R.layout.dialog_printers, null);
         TextView titleView = dialogView.findViewById(R.id.txtDlgPrintersTitle);
+        TextView subtitleView = dialogView.findViewById(R.id.txtDlgPrintersSubtitle);
+        ImageButton btnRefresh = dialogView.findViewById(R.id.btnDlgRefresh);
         if (titleView != null && title != null && !title.isEmpty()) {
             titleView.setText(title);
         }
 
-        // Optional inline Location hint right above the list if permission/GPS is off
+        Runnable updateSubtitle = () -> {
+            if (subtitleView == null) return;
+            String mode = onRouterWifi[0] ? "Router Wi-Fi" : "Wi-Fi Direct";
+            String scope = showAllNearby ? " · Showing all nearby" : "";
+            subtitleView.setText(mode + scope + " · Tap a printer to select");
+        };
+        updateSubtitle.run();
+
+        // Inline Location banner only when in Wi-Fi Direct mode and Location is unavailable
+        TextView locHint = null;
         if (!hasLocPerm || !locEnabled) {
-            TextView locHint = new TextView(activity);
+            locHint = new TextView(activity);
             String msg = !hasLocPerm
                     ? "Enable Location permission to scan nearby Wi-Fi Direct printers."
                     : "Turn on Location to scan nearby Wi-Fi Direct printers.";
@@ -103,6 +116,7 @@ public final class PrinterPickerDialog {
             locHint.setBackgroundColor(Color.parseColor("#FFF7ED"));
             locHint.setTextSize(12f);
             locHint.setPadding((int) (18 * d), (int) (8 * d), (int) (18 * d), (int) (8 * d));
+            locHint.setVisibility(onRouterWifi[0] ? View.GONE : View.VISIBLE);
             if (dialogView instanceof LinearLayout) {
                 LinearLayout root = (LinearLayout) dialogView;
                 int listIdx = root.indexOfChild(dialogView.findViewById(R.id.listPrinters));
@@ -112,6 +126,7 @@ public final class PrinterPickerDialog {
                 }
             }
         }
+        final TextView finalLocHint = locHint;
 
         // Boxy crisp white card with 4dp corners and subtle border
         GradientDrawable cardBg = new GradientDrawable();
@@ -140,7 +155,6 @@ public final class PrinterPickerDialog {
                 v.setPadding(padH, padV, padH, padV);
 
                 if (position >= liveList.size()) {
-                    // Empty / scanning placeholder row
                     v.setBackgroundColor(Color.WHITE);
                     t1.setText(rows.get(position));
                     t1.setTextColor(COLOR_MUTED);
@@ -178,7 +192,9 @@ public final class PrinterPickerDialog {
         Runnable rebuildRows = () -> {
             rows.clear();
             if (liveList.isEmpty()) {
-                rows.add("Scanning Wi-Fi for nearby Epson printers...");
+                rows.add(onRouterWifi[0]
+                        ? "Scanning router Wi-Fi for printers..."
+                        : "Scanning for nearby Wi-Fi Direct printers...");
             } else {
                 for (PrinterInfo p : liveList) {
                     rows.add(p.getDisplayModel());
@@ -196,8 +212,17 @@ public final class PrinterPickerDialog {
         final BroadcastReceiver[] scanReceiverRef = new BroadcastReceiver[1];
 
         Runnable mergeDirectSsids = () -> {
+            // Strictly skip Wi-Fi Direct beacon scanning while on a normal router Wi-Fi
+            if (onRouterWifi[0]) return;
             List<String> directSsids = PrinterWifiHelper.getVisibleEpsonDirectSsids(activity, false);
             for (String ssid : directSsids) {
+                PrinterInfo meta = findSavedBySsid(savedPrinters, ssid);
+                String candidateModel = meta != null
+                        ? meta.getDisplayModel()
+                        : PrinterWifiHelper.extractModelFromDirectSsid(ssid);
+                if (!showAllNearby && !isMyPrinter(savedPrinters, meta != null ? meta.host : "192.168.223.1", ssid, candidateModel)) {
+                    continue;
+                }
                 boolean exists = false;
                 for (PrinterInfo existing : liveList) {
                     if (existing.wifiSsid != null && existing.wifiSsid.equalsIgnoreCase(ssid)) {
@@ -207,14 +232,11 @@ public final class PrinterPickerDialog {
                 }
                 if (exists) continue;
 
-                // Match saved metadata (password, TLS flags, custom name) if present
-                PrinterInfo meta = findSavedBySsid(savedPrinters, ssid);
                 PrinterInfo dp;
                 if (meta != null) {
                     dp = copyPrinter(meta);
                 } else {
-                    dp = new PrinterInfo(
-                            PrinterWifiHelper.extractModelFromDirectSsid(ssid), "192.168.223.1");
+                    dp = new PrinterInfo(candidateModel, "192.168.223.1");
                     dp.wifiSsid = ssid;
                     dp.supportsPrint = true;
                     dp.supportsScan = true;
@@ -226,6 +248,62 @@ public final class PrinterPickerDialog {
             }
             rebuildRows.run();
         };
+
+        Runnable startMdnsScan = () -> discovery.start(6000, new PrinterDiscovery.Callback() {
+            @Override
+            public void onUpdate(List<PrinterInfo> printers) {
+                if (activity.isFinishing() || !dialog.isShowing()) return;
+                for (PrinterInfo np : printers) {
+                    PrinterInfo meta = findSavedByHost(savedPrinters, np.host);
+                    if (meta != null) {
+                        np.isSaved = true;
+                        if (meta.name != null && !meta.name.isEmpty()) np.name = meta.name;
+                        np.wifiSsid = meta.wifiSsid;
+                        np.wifiPassword = meta.wifiPassword;
+                    }
+                    if (!showAllNearby && !isMyPrinter(savedPrinters, np.host, np.wifiSsid, np.getDisplayModel())) {
+                        continue;
+                    }
+                    boolean merged = false;
+                    for (int i = 0; i < liveList.size(); i++) {
+                        PrinterInfo existing = liveList.get(i);
+                        if (existing.host.equalsIgnoreCase(np.host)
+                                && (existing.wifiSsid == null || existing.wifiSsid.isEmpty())) {
+                            liveList.set(i, np);
+                            merged = true;
+                            break;
+                        }
+                    }
+                    // Deduplicate Wi-Fi Direct mDNS against matching DIRECT-* entry on 192.168.223.1
+                    if (!merged && !onRouterWifi[0] && "192.168.223.1".equals(np.host)) {
+                        String modelKey = np.normalizedModelKey();
+                        for (int i = 0; i < liveList.size(); i++) {
+                            PrinterInfo existing = liveList.get(i);
+                            if (existing.normalizedModelKey().equals(modelKey)) {
+                                merged = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!merged) {
+                        liveList.add(np);
+                        liveStatusMap.put(np.getUniqueKey(), "● Online");
+                        probeStatus(activity, np, false, liveStatusMap, rebuildRows, dialog, mainHandler, probePool);
+                    }
+                }
+                rebuildRows.run();
+            }
+
+            @Override
+            public void onFinished(List<PrinterInfo> printers) {
+                if (activity.isFinishing() || !dialog.isShowing()) return;
+                if (liveList.isEmpty()) {
+                    rows.clear();
+                    rows.add("No matching printers found — tap Refresh or ENTER IP");
+                    adapter.notifyDataSetChanged();
+                }
+            }
+        });
 
         final Runnable cleanup = () -> {
             discovery.stop();
@@ -239,10 +317,30 @@ public final class PrinterPickerDialog {
         };
         dialog.setOnDismissListener(dlg -> cleanup.run());
 
+        // Crisp 360° spinning Refresh button
+        if (btnRefresh != null) {
+            btnRefresh.setOnClickListener(v -> {
+                v.animate().rotationBy(360f).setDuration(450).start();
+                discovery.stop();
+                liveList.clear();
+                liveStatusMap.clear();
+                onRouterWifi[0] = PrinterWifiHelper.isOnRouterWifi(activity);
+                updateSubtitle.run();
+                if (finalLocHint != null) {
+                    finalLocHint.setVisibility(onRouterWifi[0] ? View.GONE : View.VISIBLE);
+                }
+                rebuildRows.run();
+                if (!onRouterWifi[0]) {
+                    mergeDirectSsids.run();
+                    PrinterWifiHelper.startWifiScan(activity);
+                }
+                startMdnsScan.run();
+            });
+        }
+
         listView.setOnItemClickListener((parent, view, which, id) -> {
             if (which >= 0 && which < liveList.size()) {
                 PrinterInfo picked = liveList.get(which);
-                // Highlight selected printer immediately
                 selectedKey[0] = picked.getUniqueKey();
                 adapter.notifyDataSetChanged();
                 mainHandler.postDelayed(() -> {
@@ -281,7 +379,6 @@ public final class PrinterPickerDialog {
             window.setElevation(10f * d);
         }
 
-        // Register BroadcastReceiver for live Wi-Fi Direct scan results
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -298,52 +395,37 @@ public final class PrinterPickerDialog {
 
         dialog.show();
 
-        // Show cached scan results immediately, then trigger a fresh Wi-Fi scan
-        mergeDirectSsids.run();
-        PrinterWifiHelper.startWifiScan(activity);
+        // Initial scan strictly matching current mode (Router Wi-Fi vs Wi-Fi Direct)
+        rebuildRows.run();
+        if (!onRouterWifi[0]) {
+            mergeDirectSsids.run();
+            PrinterWifiHelper.startWifiScan(activity);
+        }
+        startMdnsScan.run();
+    }
 
-        // Live mDNS discovery
-        discovery.start(6000, new PrinterDiscovery.Callback() {
-            @Override
-            public void onUpdate(List<PrinterInfo> printers) {
-                if (activity.isFinishing() || !dialog.isShowing()) return;
-                for (PrinterInfo np : printers) {
-                    PrinterInfo meta = findSavedByHost(savedPrinters, np.host);
-                    if (meta != null) {
-                        np.isSaved = true;
-                        if (meta.name != null && !meta.name.isEmpty()) np.name = meta.name;
-                        np.wifiSsid = meta.wifiSsid;
-                        np.wifiPassword = meta.wifiPassword;
-                    }
-                    boolean merged = false;
-                    for (int i = 0; i < liveList.size(); i++) {
-                        PrinterInfo existing = liveList.get(i);
-                        if (existing.host.equalsIgnoreCase(np.host)
-                                && (existing.wifiSsid == null || existing.wifiSsid.isEmpty())) {
-                            liveList.set(i, np);
-                            merged = true;
-                            break;
-                        }
-                    }
-                    if (!merged) {
-                        liveList.add(np);
-                        liveStatusMap.put(np.getUniqueKey(), "● Online");
-                        probeStatus(activity, np, false, liveStatusMap, rebuildRows, dialog, mainHandler, probePool);
-                    }
-                }
-                rebuildRows.run();
+    /**
+     * Filters out neighbor/unknown printers by default:
+     * matches saved wifiSsid, saved host, or falls back to L6460/L6390 when none are saved yet.
+     */
+    private static boolean isMyPrinter(List<PrinterInfo> saved, String host, String ssid, String model) {
+        if (saved == null || saved.isEmpty()) {
+            String m = model == null ? "" : model.toLowerCase();
+            return m.contains("l6460") || m.contains("l6390");
+        }
+        for (PrinterInfo s : saved) {
+            if (ssid != null && !ssid.isEmpty()
+                    && s.wifiSsid != null && s.wifiSsid.equalsIgnoreCase(ssid)) {
+                return true;
             }
-
-            @Override
-            public void onFinished(List<PrinterInfo> printers) {
-                if (activity.isFinishing() || !dialog.isShowing()) return;
-                if (liveList.isEmpty()) {
-                    rows.clear();
-                    rows.add("No nearby printers found — tap ENTER IP");
-                    adapter.notifyDataSetChanged();
-                }
+            if (host != null && !host.isEmpty()
+                    && s.host != null && s.host.equalsIgnoreCase(host)
+                    && (s.wifiSsid == null || s.wifiSsid.isEmpty())) {
+                return true;
             }
-        });
+        }
+        String m = model == null ? "" : model.toLowerCase();
+        return m.contains("l6460") || m.contains("l6390");
     }
 
     private static void probeStatus(Activity activity, PrinterInfo p, boolean isNearbyDirect,
@@ -446,17 +528,23 @@ public final class PrinterPickerDialog {
 
     private static void showQuickManageSavedDialog(Activity activity) {
         List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(activity);
-        if (saved.isEmpty()) {
-            Toast.makeText(activity, "No saved printers yet", Toast.LENGTH_SHORT).show();
-            return;
+        boolean showingAll = LocalPrefs.isShowAllNearbyPrinters(activity);
+        List<String> options = new ArrayList<>();
+        options.add("Show All Nearby Printers: " + (showingAll ? "ON" : "OFF"));
+        for (PrinterInfo p : saved) {
+            options.add(p.getDisplayModel() + " (" + p.host + ")");
         }
-        String[] names = new String[saved.size()];
-        for (int i = 0; i < saved.size(); i++) {
-            PrinterInfo p = saved.get(i);
-            names[i] = p.getDisplayModel() + " (" + p.host + ")";
-        }
+        String[] names = options.toArray(new String[0]);
         BoxPickerDialog.show(activity, "Manage Saved Printers", names, -1, idx -> {
-            PrinterInfo target = saved.get(idx);
+            if (idx == 0) {
+                boolean next = !showingAll;
+                LocalPrefs.setShowAllNearbyPrinters(activity, next);
+                Toast.makeText(activity, next
+                        ? "Showing all nearby printers"
+                        : "Showing My Printers only", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            PrinterInfo target = saved.get(idx - 1);
             String[] actions = new String[]{"Reset TLS Certificate Pin", "Delete Printer"};
             BoxPickerDialog.show(activity, target.getDisplayModel(), actions, -1, act -> {
                 if (act == 0) {

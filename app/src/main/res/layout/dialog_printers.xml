@@ -6,18 +6,36 @@
     android:background="#FFFFFF"
     android:paddingTop="16dp">
 
-    <TextView
-        android:id="@+id/txtDlgPrintersTitle"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
         android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:text="Printers"
-        android:textColor="#002B80"
-        android:textSize="19sp"
-        android:textStyle="bold" />
+        android:paddingEnd="12dp">
+
+        <TextView
+            android:id="@+id/txtDlgPrintersTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Printers"
+            android:textColor="#002B80"
+            android:textSize="19sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/btnDlgRefresh"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_refresh"
+            android:tint="#002B80"
+            android:contentDescription="Refresh printers" />
+    </LinearLayout>
 
     <TextView
+        android:id="@+id/txtDlgPrintersSubtitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"

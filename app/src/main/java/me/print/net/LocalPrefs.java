@@ -46,7 +46,23 @@ public class LocalPrefs {
     private static final String KEY_SCAN_DPI = "scan_dpi";
     private static final String KEY_SCAN_FORMAT = "scan_format";
     private static final String KEY_PRINT_HISTORY = "print_history_json";
+    private static final String KEY_SHOW_ALL_NEARBY = "show_all_nearby_printers";
     private static final int MAX_HISTORY = 15;
+
+    public static boolean isShowAllNearbyPrinters(Context ctx) {
+        synchronized (LOCK) {
+            return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_SHOW_ALL_NEARBY, false);
+        }
+    }
+
+    public static void setShowAllNearbyPrinters(Context ctx, boolean showAll) {
+        synchronized (LOCK) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean(KEY_SHOW_ALL_NEARBY, showAll)
+                    .apply();
+        }
+    }
 
     public static class PrintHistoryItem {
         public String title = "";

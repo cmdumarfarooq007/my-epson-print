@@ -328,6 +328,8 @@ public class MainActivity extends AppCompatActivity {
             String wifi = (p.wifiSsid != null && !p.wifiSsid.isEmpty()) ? (" · " + p.wifiSsid) : "";
             items[i] = p.getDisplayModel() + " (" + p.host + wifi + ")";
         }
+        boolean showingAll = LocalPrefs.isShowAllNearbyPrinters(this);
+        String toggleLabel = showingAll ? "My Printers Only" : "Show All Nearby";
         new MaterialAlertDialogBuilder(this)
                 .setTitle("Manage Saved Printers")
                 .setItems(items, (d, which) -> {
@@ -348,6 +350,13 @@ public class MainActivity extends AppCompatActivity {
                                     Toast.makeText(this, "Removed " + p.getDisplayModel(), Toast.LENGTH_SHORT).show();
                                 }
                             }).show();
+                })
+                .setNeutralButton(toggleLabel, (d, w) -> {
+                    boolean next = !showingAll;
+                    LocalPrefs.setShowAllNearbyPrinters(this, next);
+                    Toast.makeText(this, next
+                            ? "Showing all nearby printers"
+                            : "Showing My Printers only", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Close", null)
                 .show();
