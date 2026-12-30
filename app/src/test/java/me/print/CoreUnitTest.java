@@ -177,4 +177,56 @@ public class CoreUnitTest {
         assertEquals(8, IppClient.JOB_STATE_ABORTED);
         assertEquals(9, IppClient.JOB_STATE_COMPLETED);
     }
+
+    @Test
+    public void printProgressMath_isMonotonicAcrossAllModes() {
+        // Single-page PDF / photo
+        int prev = 0;
+        for (int p = 0; p <= 100; p += 20) {
+            int cur = me.print.print.PrintProgressMath.singleUploadTotal(p);
+            assertTrue("single upload decreased: " + cur + " < " + prev, cur >= prev);
+            prev = cur;
+        }
+        assertEquals(85, prev);
+        for (int a = 0; a < 30; a++) {
+            int cur = me.print.print.PrintProgressMath.pollTotal(85, a, 30);
+            assertTrue("single poll decreased: " + cur + " < " + prev, cur >= prev);
+            assertTrue(cur <= 98);
+            prev = cur;
+        }
+        assertEquals(98, prev);
+
+        // Multi-page (4 pages)
+        prev = 0;
+        for (int i = 0; i < 4; i++) {
+            int r = me.print.print.PrintProgressMath.multiJobRenderTotal(i, 4);
+            assertTrue("multi render decreased: " + r + " < " + prev, r >= prev);
+            prev = r;
+            for (int p = 0; p <= 100; p += 25) {
+                int u = me.print.print.PrintProgressMath.multiJobUploadTotal(i, 4, p);
+                assertTrue("multi upload decreased: " + u + " < " + prev, u >= prev);
+                prev = u;
+            }
+        }
+        assertEquals(90, prev);
+        assertTrue(me.print.print.PrintProgressMath.pollTotal(90, 59, 60) >= 90);
+        assertEquals(98, me.print.print.PrintProgressMath.pollTotal(90, 59, 60));
+
+        // PWG duplex encode (0..35) -> upload (35..85) -> poll (85..98)
+        prev = 0;
+        for (int c = 1; c <= 5; c++) {
+            int e = me.print.print.PrintProgressMath.pwgEncodeTotal(c, 5);
+            assertTrue("pwg encode decreased: " + e + " < " + prev, e >= prev);
+            prev = e;
+        }
+        assertEquals(35, prev);
+        for (int p = 0; p <= 100; p += 20) {
+            int u = me.print.print.PrintProgressMath.pwgUploadTotal(p);
+            assertTrue("pwg upload decreased: " + u + " < " + prev, u >= prev);
+            prev = u;
+        }
+        assertEquals(85, prev);
+        assertEquals(98, me.print.print.PrintProgressMath.pollTotal(85, 74, 75));
+        assertTrue(me.print.print.PrintProgressMath.maxPollAttempts(10) > 30);
+    }
 }

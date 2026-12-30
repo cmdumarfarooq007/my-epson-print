@@ -41,6 +41,7 @@ import me.print.net.LocalPrefs;
 import me.print.net.PrinterWifiHelper;
 import me.print.print.PdfPasswordHelper;
 import me.print.print.PrintHelper;
+import me.print.print.PrintProgressMath;
 import me.print.ui.PrintCanvasView;
 
 public class PrintActivity extends AppCompatActivity {
@@ -836,26 +837,49 @@ public class PrintActivity extends AppCompatActivity {
         int pad = (int) (20 * d);
         box.setPadding(pad, pad / 2, pad, pad / 2);
 
+        // Dual-bar Epson iPrint-style progress UI: Top (Total / Overall) + Bottom (Current Page / Step)
+        TextView txtTotalLabel = new TextView(this);
+        txtTotalLabel.setText("Total · Overall  0%");
+        txtTotalLabel.setTextColor(Color.parseColor("#002B80"));
+        txtTotalLabel.setTextSize(13.5f);
+        txtTotalLabel.setTypeface(null, android.graphics.Typeface.BOLD);
+        box.addView(txtTotalLabel);
+
+        ProgressBar pbTotal = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pbTotal.setMax(100);
+        pbTotal.setProgress(0);
+        pbTotal.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#002B80")));
+        pbTotal.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#DCE3EE")));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (14 * d));
+        tlp.topMargin = (int) (6 * d);
+        box.addView(pbTotal, tlp);
+
         TextView txtStage = new TextView(this);
         txtStage.setText("Preparing document...");
         txtStage.setTextColor(Color.parseColor("#1A1F2B"));
-        txtStage.setTextSize(14f);
-        box.addView(txtStage);
+        txtStage.setTextSize(13f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = (int) (14 * d);
+        box.addView(txtStage, slp);
 
-        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        pb.setMax(100);
-        pb.setProgress(5);
+        ProgressBar pbPage = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pbPage.setMax(100);
+        pbPage.setProgress(0);
+        pbPage.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#2563EB")));
+        pbPage.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#E5EAF2")));
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, (int) (18 * d));
-        plp.topMargin = (int) (12 * d);
-        box.addView(pb, plp);
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (12 * d));
+        plp.topMargin = (int) (6 * d);
+        box.addView(pbPage, plp);
 
         TextView txtPct = new TextView(this);
-        txtPct.setText("5%");
-        txtPct.setTextColor(Color.parseColor("#002B80"));
-        txtPct.setTextSize(16f);
+        txtPct.setText("0%");
+        txtPct.setTextColor(Color.parseColor("#2563EB"));
+        txtPct.setTextSize(12.5f);
         txtPct.setTypeface(null, android.graphics.Typeface.BOLD);
-        txtPct.setPadding(0, (int) (8 * d), 0, 0);
+        txtPct.setPadding(0, (int) (4 * d), 0, 0);
         box.addView(txtPct);
 
         final AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -945,15 +969,31 @@ public class PrintActivity extends AppCompatActivity {
         });
         progressDlg.show();
 
-        Runnable update = () -> {};
-        final java.util.function.BiConsumer<Integer, String> setProgress = (pct, msg) ->
-                mainHandler.post(() -> {
-                    int clamped = Math.max(0, Math.min(100, pct));
-                    pb.setProgress(clamped);
-                    txtPct.setText(clamped + "%");
-                    txtStage.setText(msg);
-                    txtPrintStatus.setText(clamped + "% · " + msg);
-                });
+        final int[] monotonicTotal = new int[]{0};
+        final String[] currentTotalHeader = new String[]{"Total · Overall"};
+        final java.util.function.Consumer<Runnable> unused = r -> {};
+
+        final java.util.function.BiConsumer<Integer, String> updatePageStep = (pagePct, msg) -> {};
+        final java.util.function.Consumer<Object[]> _noop = a -> {};
+
+        // Clean dual-bar UI updater: totalPct is strictly monotonic (never jumps backwards)
+        final android.util.Pair<ProgressBar, ProgressBar> bars = new android.util.Pair<>(pbTotal, pbPage);
+        final java.util.function.BiConsumer<int[], String> updateProgressUi = (pcts, msg) -> {
+            int rawTotal = PrintProgressMath.clamp(pcts[0]);
+            if (rawTotal > monotonicTotal[0]) monotonicTotal[0] = rawTotal;
+            final int dispTotal = monotonicTotal[0];
+            final int dispPage = PrintProgressMath.clamp(pcts[1]);
+            final String header = currentTotalHeader[0];
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                bars.first.setProgress(dispTotal);
+                bars.second.setProgress(dispPage);
+                txtTotalLabel.setText(header + "  " + dispTotal + "%");
+                txtPct.setText(dispPage + "%");
+                txtStage.setText(msg);
+                txtPrintStatus.setText(dispTotal + "% · " + msg);
+            });
+        };
 
         IppClient.PrintOptions opts = new IppClient.PrintOptions();
         opts.jobName = isPdf ? "PDF Document" : "Photo Print";
@@ -971,20 +1011,26 @@ public class PrintActivity extends AppCompatActivity {
                 IppClient.PrintResult res;
                 boolean confirmedCompleted = false;
                 boolean jobStateUnknown = false;
-                IppClient.UploadProgress up = p -> setProgress.accept(20 + (p * 45) / 100, "Uploading to printer...");
+                int jobPageCount = 1;
+                int pollBasePct = 85;
 
                 if (!isPdf && photosPerPage > 1 && photoUris.size() > 1) {
                     // Print ALL sheets for 2-up and 4-up layouts (decode only current chunk)
                     res = new IppClient.PrintResult();
                     int[] sz = printCanvas.getPageSizePts();
                     int totalSheets = (photoUris.size() + photosPerPage - 1) / photosPerPage;
+                    jobPageCount = totalSheets;
+                    pollBasePct = 90;
                     for (int sIdx = 0; sIdx < totalSheets; sIdx++) {
                         if (cancelled.get()) break;
+                        final int curSheet = sIdx + 1;
+                        final int sheetIdx = sIdx;
+                        currentTotalHeader[0] = "Total · Page " + curSheet + " of " + totalSheets;
+                        int renderTotal = PrintProgressMath.multiJobRenderTotal(sheetIdx, totalSheets);
+                        updateProgressUi.accept(new int[]{renderTotal, 5},
+                                "Preparing sheet " + curSheet + " of " + totalSheets + "...");
                         int start = sIdx * photosPerPage;
                         int end = Math.min(start + photosPerPage, photoUris.size());
-                        final int curSheet = sIdx + 1;
-                        int basePct = 10 + (sIdx * 55) / totalSheets;
-                        setProgress.accept(basePct, "Printing sheet " + curSheet + " of " + totalSheets + "...");
                         List<Bitmap> chunk = new ArrayList<>();
                         for (int ci = start; ci < end; ci++) chunk.add(decodePhotoAt(ci, 1600));
                         Bitmap sheet = PrintHelper.renderNupSheet(
@@ -998,7 +1044,10 @@ public class PrintActivity extends AppCompatActivity {
                         sheet.recycle();
                         opts.documentFormat = "image/jpeg";
                         opts.jobName = "Sheet " + curSheet + "/" + totalSheets;
-                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled, activeConn, onJobAccepted);
+                        IppClient.UploadProgress sheetUp = p -> updateProgressUi.accept(
+                                new int[]{PrintProgressMath.multiJobUploadTotal(sheetIdx, totalSheets, p), p},
+                                "Page " + curSheet + " of " + totalSheets + " — Uploading...");
+                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, sheetUp, cancelled, activeConn, onJobAccepted);
                         recordAndCancelIfNeeded.accept(res);
                         if (!res.ok || cancelled.get()) break;
                     }
@@ -1006,12 +1055,17 @@ public class PrintActivity extends AppCompatActivity {
                     // Print EACH selected image on its OWN separate page (decode 1 photo at a time)
                     res = new IppClient.PrintResult();
                     int totalPhotos = photoUris.size();
+                    jobPageCount = totalPhotos;
+                    pollBasePct = 90;
                     int[] sz = printCanvas.getPageSizePts();
                     for (int i = 0; i < totalPhotos; i++) {
                         if (cancelled.get()) break;
                         final int cur = i + 1;
-                        int basePct = 10 + (i * 55) / totalPhotos;
-                        setProgress.accept(basePct, "Printing photo " + cur + " of " + totalPhotos + "...");
+                        final int photoIdx = i;
+                        currentTotalHeader[0] = "Total · Page " + cur + " of " + totalPhotos;
+                        int renderTotal = PrintProgressMath.multiJobRenderTotal(photoIdx, totalPhotos);
+                        updateProgressUi.accept(new int[]{renderTotal, 5},
+                                "Preparing photo " + cur + " of " + totalPhotos + "...");
                         Bitmap orig = decodePhotoAt(i, 2200);
                         Bitmap eff = PrintHelper.applyPhotoEffects(
                                 orig, settings.autoCorrect, settings.sharpness, settings.printDate);
@@ -1030,32 +1084,41 @@ public class PrintActivity extends AppCompatActivity {
                         if (eff != orig && !eff.isRecycled()) eff.recycle();
                         opts.documentFormat = "image/jpeg";
                         opts.jobName = "Photo " + cur + "/" + totalPhotos;
-                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled, activeConn, onJobAccepted);
+                        IppClient.UploadProgress photoUp = p -> updateProgressUi.accept(
+                                new int[]{PrintProgressMath.multiJobUploadTotal(photoIdx, totalPhotos, p), p},
+                                "Page " + cur + " of " + totalPhotos + " — Uploading...");
+                        res = IppClient.printJob(targetPrinter, jpegBytes, opts, photoUp, cancelled, activeConn, onJobAccepted);
                         recordAndCancelIfNeeded.accept(res);
                         if (!res.ok || cancelled.get()) break;
                     }
                 } else if (!isPdf) {
-                    setProgress.accept(10, "Rendering photo...");
+                    currentTotalHeader[0] = "Total · Overall";
+                    updateProgressUi.accept(new int[]{5, 10}, "Preparing photo...");
                     Bitmap bmp = printCanvas.getBitmap() != null ? printCanvas.getBitmap() : PrintHelper.decodeBitmap(this, fileUri, 3000);
                     int[] sz = printCanvas.getPageSizePts();
                     RectF rect = printCanvas.getPhotoRectOnPdfPage(sz[0], sz[1]);
                     byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
+                    IppClient.UploadProgress singleUp = p -> updateProgressUi.accept(
+                            new int[]{PrintProgressMath.singleUploadTotal(p), p},
+                            "Uploading to " + targetPrinter.getDisplayModel() + "...");
                     opts.documentFormat = "image/jpeg";
-                    res = IppClient.printJob(targetPrinter, jpegBytes, opts, up, cancelled, activeConn, onJobAccepted);
+                    res = IppClient.printJob(targetPrinter, jpegBytes, opts, singleUp, cancelled, activeConn, onJobAccepted);
                     recordAndCancelIfNeeded.accept(res);
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
-                        setProgress.accept(15, "Retrying as PDF...");
+                        updateProgressUi.accept(new int[]{10, 5}, "Retrying as PDF...");
                         byte[] pdfBytes = PrintHelper.renderBitmapToPdfPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
                         opts.documentFormat = "application/pdf";
-                        res = IppClient.printJob(targetPrinter, pdfBytes, opts, up, cancelled, activeConn, onJobAccepted);
+                        res = IppClient.printJob(targetPrinter, pdfBytes, opts, singleUp, cancelled, activeConn, onJobAccepted);
                         recordAndCancelIfNeeded.accept(res);
                     }
                 } else {
-                    setProgress.accept(10, "Preparing PDF pages...");
+                    currentTotalHeader[0] = "Total · Overall";
+                    updateProgressUi.accept(new int[]{5, 10}, "Preparing PDF pages...");
                     byte[] pdfBytes = PrintHelper.readUriBytes(this, fileUri);
                     int total = Math.max(1, PrintHelper.getPdfPageCount(this, pdfBytes));
                     String activeRange = resolveActivePageRange(total);
                     List<Integer> selectedPages = PrintHelper.parsePageRange(activeRange, total);
+                    jobPageCount = Math.max(1, selectedPages.size());
                     byte[] jobPdf = "All".equalsIgnoreCase(activeRange)
                             ? pdfBytes
                             : PrintHelper.extractPdfPages(this, pdfBytes, selectedPages);
@@ -1076,8 +1139,11 @@ public class PrintActivity extends AppCompatActivity {
                     }
 
                     if (!skipRawPdf) {
+                        IppClient.UploadProgress singleUp = p -> updateProgressUi.accept(
+                                new int[]{PrintProgressMath.singleUploadTotal(p), p},
+                                "Uploading PDF to " + targetPrinter.getDisplayModel() + "...");
                         opts.documentFormat = "application/pdf";
-                        res = IppClient.printJob(targetPrinter, jobPdf, opts, up, cancelled, activeConn, onJobAccepted);
+                        res = IppClient.printJob(targetPrinter, jobPdf, opts, singleUp, cancelled, activeConn, onJobAccepted);
                         recordAndCancelIfNeeded.accept(res);
                     } else {
                         res = new IppClient.PrintResult();
@@ -1086,19 +1152,29 @@ public class PrintActivity extends AppCompatActivity {
                     }
                     if (!res.ok && res.ippStatus == IppClient.IPP_FORMAT_NOT_SUPPORTED && !cancelled.get()) {
                         // Try TRUE multi-page hardware DUPLEX via image/pwg-raster (PWG 5102.4)!
-                        setProgress.accept(18, "Encoding pages for duplex print...");
                         boolean duplex = settings.duplexIdx != 0;
                         boolean tumble = settings.duplexIdx == 2;
                         File pwgFile = me.print.print.PwgRasterEncoder.encodePdfPagesToFile(
                                 this, pdfBytes, selectedPages, 150, settings.grayscale, duplex, tumble,
-                                (cur, tot) -> setProgress.accept(18 + (cur * 15) / tot,
-                                        "Preparing page " + cur + " of " + tot + "..."),
+                                (cur, tot) -> {
+                                    currentTotalHeader[0] = tot > 1
+                                            ? ("Total · Page " + cur + " of " + tot)
+                                            : "Total · Overall";
+                                    updateProgressUi.accept(
+                                            new int[]{PrintProgressMath.pwgEncodeTotal(cur, tot),
+                                                    PrintProgressMath.pwgEncodePage(cur, tot)},
+                                            "Preparing page " + cur + " of " + tot + "...");
+                                },
                                 cancelled);
                         try {
+                            currentTotalHeader[0] = "Total · Overall";
                             opts.documentFormat = "image/pwg-raster";
                             opts.sides = settings.duplexIdx == 1 ? "two-sided-long-edge"
                                     : (settings.duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");
-                            res = IppClient.printJobFile(targetPrinter, pwgFile, opts, up, cancelled, activeConn, onJobAccepted);
+                            IppClient.UploadProgress pwgUp = p -> updateProgressUi.accept(
+                                    new int[]{PrintProgressMath.pwgUploadTotal(p), p},
+                                    "Uploading to " + targetPrinter.getDisplayModel() + "...");
+                            res = IppClient.printJobFile(targetPrinter, pwgFile, opts, pwgUp, cancelled, activeConn, onJobAccepted);
                             recordAndCancelIfNeeded.accept(res);
                         } finally {
                             PdfPasswordHelper.deleteQuietly(pwgFile);
@@ -1134,16 +1210,24 @@ public class PrintActivity extends AppCompatActivity {
                             opts.documentFormat = "image/jpeg";
                             opts.sides = "one-sided";
                             int totalSel = selectedPages.size();
+                            jobPageCount = totalSel;
+                            pollBasePct = 90;
                             for (int i = 0; i < totalSel; i++) {
                                 if (cancelled.get()) break;
                                 int pageIdx = selectedPages.get(i);
                                 final int num = i + 1;
+                                final int pIdx = i;
                                 final int dispPage = pageIdx + 1;
-                                int basePct = 20 + (i * 55) / totalSel;
-                                setProgress.accept(basePct, "Sending page " + dispPage + " (" + num + "/" + totalSel + ")...");
+                                currentTotalHeader[0] = "Total · Page " + num + " of " + totalSel;
+                                int renderTotal = PrintProgressMath.multiJobRenderTotal(pIdx, totalSel);
+                                updateProgressUi.accept(new int[]{renderTotal, 5},
+                                        "Preparing page " + num + " of " + totalSel + "...");
                                 byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx);
                                 opts.jobName = "PDF Page " + dispPage;
-                                res = IppClient.printJob(targetPrinter, jpegPage, opts, up, cancelled, activeConn, onJobAccepted);
+                                IppClient.UploadProgress pageUp = p -> updateProgressUi.accept(
+                                        new int[]{PrintProgressMath.multiJobUploadTotal(pIdx, totalSel, p), p},
+                                        "Page " + num + " of " + totalSel + " — Uploading...");
+                                res = IppClient.printJob(targetPrinter, jpegPage, opts, pageUp, cancelled, activeConn, onJobAccepted);
                                 recordAndCancelIfNeeded.accept(res);
                                 if (!res.ok || cancelled.get()) break;
                             }
@@ -1167,23 +1251,29 @@ public class PrintActivity extends AppCompatActivity {
                     }
                     if (res.jobId > 0) {
                         activeJobId[0] = res.jobId;
-                        int pollPct = 68;
-                        for (int attempt = 0; attempt < 30 && !cancelled.get(); attempt++) {
+                        int maxAttempts = PrintProgressMath.maxPollAttempts(jobPageCount);
+                        updateProgressUi.accept(new int[]{pollBasePct, 100},
+                                "Processing on " + targetPrinter.getDisplayModel() + "...");
+                        for (int attempt = 0; attempt < maxAttempts && !cancelled.get(); attempt++) {
                             int st = IppClient.getJobState(targetPrinter, res.jobId);
                             if (st == IppClient.JOB_STATE_COMPLETED) {
                                 confirmedCompleted = true;
-                                setProgress.accept(100, "Print complete!");
+                                updateProgressUi.accept(new int[]{100, 100}, "Print complete!");
+                                try { Thread.sleep(650); } catch (InterruptedException ignored) {}
                                 break;
                             } else if (st == IppClient.JOB_STATE_CANCELED || st == IppClient.JOB_STATE_ABORTED) {
                                 cancelled.set(true);
-                                setProgress.accept(100, "Print job stopped.");
+                                updateProgressUi.accept(new int[]{100, 100}, "Print job stopped.");
                                 break;
                             } else if (st == -1) {
                                 jobStateUnknown = true;
                                 break;
                             }
-                            pollPct = Math.min(95, pollPct + 3);
-                            setProgress.accept(pollPct, "Printing on " + targetPrinter.getDisplayModel() + "...");
+                            int pollPct = PrintProgressMath.pollTotal(pollBasePct, attempt, maxAttempts);
+                            String stageMsg = (st == IppClient.JOB_STATE_PENDING || st == IppClient.JOB_STATE_HELD)
+                                    ? "Waiting in queue on " + targetPrinter.getDisplayModel() + "..."
+                                    : "Printing on " + targetPrinter.getDisplayModel() + "...";
+                            updateProgressUi.accept(new int[]{pollPct, 100}, stageMsg);
                             try { Thread.sleep(1500); } catch (InterruptedException ignored) { break; }
                         }
                     } else {
@@ -1231,7 +1321,7 @@ public class PrintActivity extends AppCompatActivity {
                         boolean noJobCreated = activeJobId[0] <= 0 && activeJobUri[0].trim().isEmpty();
                         String msg = (cancelConfirmed.get() || noJobCreated)
                                 ? "Print job canceled"
-                                : "Could not cancel — the printer may finish this page. Press Stop on the printer.";
+                                : "Could not cancel — printer may finish the current page. Press Stop on printer.";
                         txtPrintStatus.setText(msg);
                         Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                     } else if (finalRes.ok && finalCompleted) {
