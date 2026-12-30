@@ -19,10 +19,14 @@ public class ScanSettingsActivity extends AppCompatActivity {
     private static final String[] COLOR_LABELS = new String[]{"Color", "Grayscale", "Black & White"};
     private static final String[] DPI_LABELS = new String[]{"150dpi", "300dpi", "600dpi"};
     private static final String[] FORMAT_LABELS = new String[]{"JPEG", "PDF"};
+    private static final String[] DUPLEX_LABELS = new String[]{"Off (1-Sided)", "On (2-Sided)"};
 
     private LinearLayout list;
     private LocalPrefs.ScanSettings settings;
     private PrinterInfo printer;
+    private boolean supportsAdfDuplex = false;
+    private final java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,6 +40,30 @@ public class ScanSettingsActivity extends AppCompatActivity {
         findViewById(R.id.btnScanSettingsBack).setOnClickListener(v -> finishWithSave());
         findViewById(R.id.btnScanSettingsDone).setOnClickListener(v -> finishWithSave());
         renderRows();
+        probeScannerCapabilities();
+    }
+
+    private void probeScannerCapabilities() {
+        if (printer == null) return;
+        final PrinterInfo target = printer;
+        executor.execute(() -> {
+            me.print.net.EsclClient.ScanCapabilities caps = me.print.net.EsclClient.getCapabilities(target);
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                supportsAdfDuplex = caps.available && caps.supportsAdfDuplex;
+                if (!supportsAdfDuplex && settings.duplex) {
+                    settings.duplex = false;
+                    LocalPrefs.saveScanSettings(this, settings);
+                }
+                renderRows();
+            });
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        executor.shutdownNow();
     }
 
     private void finishWithSave() {
@@ -57,14 +85,25 @@ public class ScanSettingsActivity extends AppCompatActivity {
                 me.print.ui.PrinterPickerDialog.show(this, printer, "Scanner", false, picked -> {
                     printer = picked;
                     LocalPrefs.savePrinter(this, printer);
+                    supportsAdfDuplex = false;
                     renderRows();
+                    probeScannerCapabilities();
                 }));
 
         addGap();
 
         // 2. Source
         addRow("Source", SOURCE_LABELS[settings.sourceIdx], v ->
-                pick("Source", SOURCE_LABELS, settings.sourceIdx, w -> settings.sourceIdx = w));
+                pick("Source", SOURCE_LABELS, settings.sourceIdx, w -> {
+                    settings.sourceIdx = w;
+                    if (w != 1) settings.duplex = false;
+                }));
+
+        // 2b. 2-Sided Scan (shown ONLY when Source == ADF and scanner advertises AdfDuplexInputCaps)
+        if (settings.sourceIdx == 1 && supportsAdfDuplex) {
+            addRow("2-Sided Scan", DUPLEX_LABELS[settings.duplex ? 1 : 0], v ->
+                    pick("2-Sided Scan", DUPLEX_LABELS, settings.duplex ? 1 : 0, w -> settings.duplex = (w == 1)));
+        }
 
         // 3. Scanning Size
         addRow("Scanning Size", SIZE_LABELS[settings.sizeIdx], v ->

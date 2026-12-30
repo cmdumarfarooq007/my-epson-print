@@ -4,8 +4,13 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Build;
@@ -17,21 +22,32 @@ import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -42,22 +58,29 @@ import me.print.net.EsclClient;
 import me.print.net.LocalPrefs;
 import me.print.net.PrinterWifiHelper;
 import me.print.print.PrintHelper;
+import me.print.ui.CropOverlayView;
 
 public class ScanActivity extends AppCompatActivity {
     private PrinterInfo printer;
     private LocalPrefs.ScanSettings scanSettings;
 
     private TextView txtScanPrompt, txtScanStatus, txtScanPrinterBadge;
-    private View layoutScanProgress;
+    private View layoutScanProgress, layoutCropBar, layoutScanPagesBar;
+    private LinearLayout layoutScanThumbs;
     private ProgressBar scanProgressBar;
     private ImageView imgScanned;
-    private ImageButton btnSaveScan, btnShareScan, btnPrintScan, btnRotateScan;
+    private CropOverlayView cropOverlay;
+    private ImageButton btnSaveScan, btnShareScan, btnPrintScan, btnRotateScan, btnCropScan, btnAdjustScan;
     private Button btnStartScan;
 
-    private File lastScanFile;
+    private File lastScanFile; // Raw PDF if scanner returned native PDF directly
+    private final List<File> scannedPageFiles = new ArrayList<>(); // Disk-backed JPEGs for multi-page editing
+    private final List<Bitmap> pageThumbs = new ArrayList<>();
+    private int activePageIdx = 0;
     private Bitmap lastScanBitmap;
     private String lastScanMime = "image/jpeg";
     private boolean pendingAutoScan = false;
+    private boolean cropping = false;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -83,12 +106,18 @@ public class ScanActivity extends AppCompatActivity {
         txtScanStatus = findViewById(R.id.txtScanStatus);
         txtScanPrinterBadge = findViewById(R.id.txtScanPrinterBadge);
         layoutScanProgress = findViewById(R.id.layoutScanProgress);
+        layoutCropBar = findViewById(R.id.layoutCropBar);
+        layoutScanPagesBar = findViewById(R.id.layoutScanPagesBar);
+        layoutScanThumbs = findViewById(R.id.layoutScanThumbs);
         scanProgressBar = findViewById(R.id.scanProgressBar);
         imgScanned = findViewById(R.id.imgScanned);
+        cropOverlay = findViewById(R.id.cropOverlay);
         btnSaveScan = findViewById(R.id.btnSaveScan);
         btnShareScan = findViewById(R.id.btnShareScan);
         btnPrintScan = findViewById(R.id.btnPrintScan);
         btnRotateScan = findViewById(R.id.btnRotateScan);
+        btnCropScan = findViewById(R.id.btnCropScan);
+        btnAdjustScan = findViewById(R.id.btnAdjustScan);
         btnStartScan = findViewById(R.id.btnStartScan);
 
         updateScanPrinterBadge();
@@ -123,10 +152,19 @@ public class ScanActivity extends AppCompatActivity {
                 scanSettingsLauncher.launch(new Intent(this, ScanSettingsActivity.class)));
 
         btnStartScan.setOnClickListener(v -> startScan());
-        btnSaveScan.setOnClickListener(v -> saveToDownloads());
+        btnSaveScan.setOnClickListener(v -> showSaveDialog());
         btnShareScan.setOnClickListener(v -> shareLastScan());
         btnPrintScan.setOnClickListener(v -> printLastScan());
-        btnRotateScan.setOnClickListener(v -> rotateLastScan());
+        btnRotateScan.setOnClickListener(v -> rotateActivePage());
+        btnCropScan.setOnClickListener(v -> enterCropMode());
+        btnAdjustScan.setOnClickListener(v -> showAdjustDialog());
+
+        findViewById(R.id.btnCropCancel).setOnClickListener(v -> exitCropMode());
+        findViewById(R.id.btnCropApply).setOnClickListener(v -> applyCrop());
+
+        findViewById(R.id.btnScanPageLeft).setOnClickListener(v -> moveActivePage(-1));
+        findViewById(R.id.btnScanPageRight).setOnClickListener(v -> moveActivePage(1));
+        findViewById(R.id.btnScanPageDelete).setOnClickListener(v -> deleteActivePage());
     }
 
     private void updateScanPrinterBadge() {
@@ -142,6 +180,10 @@ public class ScanActivity extends AppCompatActivity {
         }
     }
 
+    private boolean isEditableImageMode() {
+        return !scannedPageFiles.isEmpty() && activePageIdx >= 0 && activePageIdx < scannedPageFiles.size();
+    }
+
     private void setActionIconsEnabled(boolean enabled) {
         float alpha = enabled ? 1.0f : 0.3f;
         btnSaveScan.setEnabled(enabled);
@@ -150,40 +192,288 @@ public class ScanActivity extends AppCompatActivity {
         btnShareScan.setAlpha(alpha);
         btnPrintScan.setEnabled(enabled);
         btnPrintScan.setAlpha(alpha);
-        boolean canRotate = enabled && lastScanBitmap != null && "image/jpeg".equals(lastScanMime);
-        btnRotateScan.setEnabled(canRotate);
-        btnRotateScan.setAlpha(canRotate ? 1.0f : 0.3f);
+        boolean canEdit = enabled && isEditableImageMode() && lastScanBitmap != null;
+        btnRotateScan.setEnabled(canEdit);
+        btnRotateScan.setAlpha(canEdit ? 1.0f : 0.3f);
+        btnCropScan.setEnabled(canEdit);
+        btnCropScan.setAlpha(canEdit ? 1.0f : 0.3f);
+        btnAdjustScan.setEnabled(canEdit);
+        btnAdjustScan.setAlpha(canEdit ? 1.0f : 0.3f);
     }
 
-    private void rotateLastScan() {
-        if (lastScanBitmap == null || lastScanFile == null || !"image/jpeg".equals(lastScanMime)) return;
-        btnRotateScan.setEnabled(false);
-        final Bitmap src = lastScanBitmap;
-        final File target = lastScanFile;
+    private void clearPageFiles() {
+        for (Bitmap b : pageThumbs) {
+            if (b != null && !b.isRecycled()) b.recycle();
+        }
+        pageThumbs.clear();
+        for (File f : scannedPageFiles) {
+            try { if (f != null && f.exists()) f.delete(); } catch (Exception ignored) {}
+        }
+        scannedPageFiles.clear();
+        activePageIdx = 0;
+        layoutScanPagesBar.setVisibility(View.GONE);
+    }
+
+    private Bitmap makeThumb(Bitmap src) {
+        if (src == null) return null;
+        int max = 140;
+        float sc = Math.min((float) max / src.getWidth(), (float) max / src.getHeight());
+        return Bitmap.createScaledBitmap(src,
+                Math.max(1, Math.round(src.getWidth() * sc)),
+                Math.max(1, Math.round(src.getHeight() * sc)), true);
+    }
+
+    private void renderPageStrip() {
+        if (scannedPageFiles.size() <= 1) {
+            layoutScanPagesBar.setVisibility(View.GONE);
+            return;
+        }
+        layoutScanPagesBar.setVisibility(View.VISIBLE);
+        layoutScanThumbs.removeAllViews();
+        float d = getResources().getDisplayMetrics().density;
+        int w = (int) (54 * d);
+        int h = (int) (56 * d);
+        int m = (int) (4 * d);
+        for (int i = 0; i < scannedPageFiles.size(); i++) {
+            final int idx = i;
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            if (i < pageThumbs.size() && pageThumbs.get(i) != null) {
+                iv.setImageBitmap(pageThumbs.get(i));
+            }
+            iv.setPadding(m / 2, m / 2, m / 2, m / 2);
+            iv.setBackgroundColor(i == activePageIdx ? Color.parseColor("#4D79FF") : Color.parseColor("#555555"));
+            iv.setOnClickListener(v -> {
+                if (activePageIdx == idx) return;
+                exitCropMode();
+                activePageIdx = idx;
+                loadActivePagePreview();
+                renderPageStrip();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+            lp.setMargins(0, 0, m * 2, 0);
+            layoutScanThumbs.addView(iv, lp);
+        }
+    }
+
+    private void loadActivePagePreview() {
+        if (!isEditableImageMode()) return;
+        File f = scannedPageFiles.get(activePageIdx);
+        executor.execute(() -> {
+            Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+            mainHandler.post(() -> {
+                if (isFinishing() || bmp == null) return;
+                lastScanBitmap = bmp;
+                txtScanPrompt.setVisibility(View.GONE);
+                imgScanned.setVisibility(View.VISIBLE);
+                imgScanned.setImageBitmap(bmp);
+                setActionIconsEnabled(true);
+            });
+        });
+    }
+
+    private void moveActivePage(int delta) {
+        if (scannedPageFiles.size() <= 1) return;
+        int target = activePageIdx + delta;
+        if (target < 0 || target >= scannedPageFiles.size()) return;
+        Collections.swap(scannedPageFiles, activePageIdx, target);
+        if (activePageIdx < pageThumbs.size() && target < pageThumbs.size()) {
+            Collections.swap(pageThumbs, activePageIdx, target);
+        }
+        activePageIdx = target;
+        renderPageStrip();
+    }
+
+    private void deleteActivePage() {
+        if (scannedPageFiles.isEmpty()) return;
+        if (scannedPageFiles.size() == 1) {
+            clearPageFiles();
+            imgScanned.setImageDrawable(null);
+            imgScanned.setVisibility(View.GONE);
+            txtScanPrompt.setVisibility(View.VISIBLE);
+            setActionIconsEnabled(false);
+            return;
+        }
+        File removed = scannedPageFiles.remove(activePageIdx);
+        try { if (removed != null && removed.exists()) removed.delete(); } catch (Exception ignored) {}
+        if (activePageIdx < pageThumbs.size()) {
+            Bitmap t = pageThumbs.remove(activePageIdx);
+            if (t != null && !t.isRecycled()) t.recycle();
+        }
+        if (activePageIdx >= scannedPageFiles.size()) activePageIdx = scannedPageFiles.size() - 1;
+        loadActivePagePreview();
+        renderPageStrip();
+    }
+
+    private void updateActivePageBitmap(Bitmap updated) {
+        if (!isEditableImageMode() || updated == null) return;
+        final File target = scannedPageFiles.get(activePageIdx);
+        final int idx = activePageIdx;
         executor.execute(() -> {
             try {
-                Matrix m = new Matrix();
-                m.postRotate(90f);
-                Bitmap rotated = Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
                 try (FileOutputStream fos = new FileOutputStream(target)) {
-                    rotated.compress(Bitmap.CompressFormat.JPEG, 92, fos);
+                    updated.compress(Bitmap.CompressFormat.JPEG, 92, fos);
                 }
+                Bitmap newThumb = makeThumb(updated);
                 mainHandler.post(() -> {
-                    if (isFinishing()) {
-                        if (rotated != src) rotated.recycle();
-                        return;
+                    if (isFinishing()) return;
+                    lastScanBitmap = updated;
+                    if (idx < pageThumbs.size()) {
+                        Bitmap old = pageThumbs.set(idx, newThumb);
+                        if (old != null && !old.isRecycled()) old.recycle();
                     }
-                    lastScanBitmap = rotated;
-                    imgScanned.setImageBitmap(rotated);
-                    btnRotateScan.setEnabled(true);
+                    imgScanned.setImageBitmap(updated);
+                    renderPageStrip();
+                    setActionIconsEnabled(true);
                 });
             } catch (Exception e) {
-                mainHandler.post(() -> {
-                    btnRotateScan.setEnabled(true);
-                    Toast.makeText(this, "Rotate failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                });
+                mainHandler.post(() -> Toast.makeText(this, "Edit failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
         });
+    }
+
+    private void rotateActivePage() {
+        if (!isEditableImageMode() || lastScanBitmap == null) return;
+        btnRotateScan.setEnabled(false);
+        Bitmap src = lastScanBitmap;
+        executor.execute(() -> {
+            Matrix m = new Matrix();
+            m.postRotate(90f);
+            Bitmap rotated = Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
+            mainHandler.post(() -> updateActivePageBitmap(rotated));
+        });
+    }
+
+    private RectF computeDisplayedImageRect() {
+        if (lastScanBitmap == null || imgScanned.getWidth() <= 0 || imgScanned.getHeight() <= 0) {
+            return new RectF(0, 0, imgScanned.getWidth(), imgScanned.getHeight());
+        }
+        int padL = imgScanned.getPaddingLeft();
+        int padT = imgScanned.getPaddingTop();
+        float availW = imgScanned.getWidth() - padL - imgScanned.getPaddingRight();
+        float availH = imgScanned.getHeight() - padT - imgScanned.getPaddingBottom();
+        float sc = Math.min(availW / lastScanBitmap.getWidth(), availH / lastScanBitmap.getHeight());
+        float dw = lastScanBitmap.getWidth() * sc;
+        float dh = lastScanBitmap.getHeight() * sc;
+        float left = padL + (availW - dw) / 2f;
+        float top = padT + (availH - dh) / 2f;
+        return new RectF(left, top, left + dw, top + dh);
+    }
+
+    private void enterCropMode() {
+        if (!isEditableImageMode() || lastScanBitmap == null) return;
+        cropping = true;
+        cropOverlay.setImageBounds(computeDisplayedImageRect());
+        cropOverlay.setVisibility(View.VISIBLE);
+        layoutCropBar.setVisibility(View.VISIBLE);
+    }
+
+    private void exitCropMode() {
+        cropping = false;
+        if (cropOverlay != null) cropOverlay.setVisibility(View.GONE);
+        if (layoutCropBar != null) layoutCropBar.setVisibility(View.GONE);
+    }
+
+    private void applyCrop() {
+        if (!cropping || lastScanBitmap == null) return;
+        RectF norm = cropOverlay.getNormalizedCropRect();
+        exitCropMode();
+        Bitmap src = lastScanBitmap;
+        int x = Math.max(0, Math.min(src.getWidth() - 1, Math.round(norm.left * src.getWidth())));
+        int y = Math.max(0, Math.min(src.getHeight() - 1, Math.round(norm.top * src.getHeight())));
+        int w = Math.max(1, Math.min(src.getWidth() - x, Math.round(norm.width() * src.getWidth())));
+        int h = Math.max(1, Math.min(src.getHeight() - y, Math.round(norm.height() * src.getHeight())));
+        Bitmap cropped = Bitmap.createBitmap(src, x, y, w, h);
+        updateActivePageBitmap(cropped);
+    }
+
+    private void showAdjustDialog() {
+        if (!isEditableImageMode() || lastScanBitmap == null) return;
+        exitCropMode();
+        final Bitmap original = lastScanBitmap;
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (18 * d);
+        panel.setPadding(pad, (int) (10 * d), pad, 0);
+
+        TextView lblBright = new TextView(this);
+        lblBright.setText("Brightness: 0");
+        lblBright.setTextColor(Color.parseColor("#111827"));
+        panel.addView(lblBright);
+
+        SeekBar sbBright = new SeekBar(this);
+        sbBright.setMax(200);
+        sbBright.setProgress(100);
+        panel.addView(sbBright);
+
+        TextView lblContrast = new TextView(this);
+        lblContrast.setText("Contrast: 1.0x");
+        lblContrast.setTextColor(Color.parseColor("#111827"));
+        lblContrast.setPadding(0, (int) (10 * d), 0, 0);
+        panel.addView(lblContrast);
+
+        SeekBar sbContrast = new SeekBar(this);
+        sbContrast.setMax(150);
+        sbContrast.setProgress(50); // 0.5x + 50/100 = 1.0x
+        panel.addView(sbContrast);
+
+        CheckBox chkAuto = new CheckBox(this);
+        chkAuto.setText("Auto Enhance / Despeckle");
+        panel.addView(chkAuto);
+
+        Runnable previewUpdate = () -> {
+            float bright = sbBright.getProgress() - 100f;
+            float contrast = 0.5f + (sbContrast.getProgress() / 100f);
+            boolean auto = chkAuto.isChecked();
+            lblBright.setText("Brightness: " + Math.round(bright));
+            lblContrast.setText(String.format(Locale.US, "Contrast: %.2fx", contrast));
+            imgScanned.setColorFilter(buildColorMatrixFilter(bright, contrast, auto));
+        };
+
+        SeekBar.OnSeekBarChangeListener listener = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) { previewUpdate.run(); }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        };
+        sbBright.setOnSeekBarChangeListener(listener);
+        sbContrast.setOnSeekBarChangeListener(listener);
+        chkAuto.setOnCheckedChangeListener((b, c) -> previewUpdate.run());
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Adjust Scan")
+                .setView(panel)
+                .setNegativeButton("Cancel", (dlg, w) -> imgScanned.clearColorFilter())
+                .setOnCancelListener(dlg -> imgScanned.clearColorFilter())
+                .setPositiveButton("Apply", (dlg, w) -> {
+                    float bright = sbBright.getProgress() - 100f;
+                    float contrast = 0.5f + (sbContrast.getProgress() / 100f);
+                    boolean auto = chkAuto.isChecked();
+                    imgScanned.clearColorFilter();
+                    executor.execute(() -> {
+                        Bitmap adjusted = Bitmap.createBitmap(
+                                original.getWidth(), original.getHeight(), Bitmap.Config.ARGB_8888);
+                        Canvas c = new Canvas(adjusted);
+                        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                        p.setColorFilter(buildColorMatrixFilter(bright, contrast, auto));
+                        c.drawBitmap(original, 0, 0, p);
+                        mainHandler.post(() -> updateActivePageBitmap(adjusted));
+                    });
+                })
+                .show();
+    }
+
+    private static ColorMatrixColorFilter buildColorMatrixFilter(float brightness, float contrast, boolean autoEnhance) {
+        float c = autoEnhance ? Math.max(contrast, 1.25f) : contrast;
+        float b = autoEnhance ? (brightness + 12f) : brightness;
+        float t = (-0.5f * c + 0.5f) * 255f + b;
+        ColorMatrix cm = new ColorMatrix(new float[]{
+                c, 0, 0, 0, t,
+                0, c, 0, 0, t,
+                0, 0, c, 0, t,
+                0, 0, 0, 1, 0
+        });
+        return new ColorMatrixColorFilter(cm);
     }
 
     private void startScan() {
@@ -198,6 +488,7 @@ public class ScanActivity extends AppCompatActivity {
             return;
         }
 
+        exitCropMode();
         btnStartScan.setEnabled(false);
         layoutScanProgress.setVisibility(View.VISIBLE);
         scanProgressBar.setProgress(5);
@@ -210,6 +501,7 @@ public class ScanActivity extends AppCompatActivity {
                 : (scanSettings.colorIdx == 2 ? "BlackAndWhite1" : "RGB24");
         opts.resolutionDpi = scanSettings.dpiIdx == 1 ? 300
                 : (scanSettings.dpiIdx == 2 ? 600 : 150);
+        opts.duplex = scanSettings.sourceIdx == 1 && scanSettings.duplex;
         boolean asPdf = scanSettings.formatIdx == 1;
         opts.format = asPdf ? "application/pdf" : "image/jpeg";
 
@@ -222,30 +514,25 @@ public class ScanActivity extends AppCompatActivity {
                         }));
                 LocalPrefs.updatePrinterMetadata(this, printer);
 
+                File dir = new File(getCacheDir(), "scans");
+                if (!dir.exists()) dir.mkdirs();
+                String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+
                 byte[] firstPage = pages.get(0);
                 boolean firstIsPdf = firstPage.length >= 4
                         && firstPage[0] == 0x25 && firstPage[1] == 0x50
                         && firstPage[2] == 0x44 && firstPage[3] == 0x46;
-                boolean saveAsPdf = asPdf || pages.size() > 1 || firstIsPdf;
-                byte[] outputBytes = (saveAsPdf && !firstIsPdf)
-                        ? PrintHelper.mergeImagesToPdf(pages)
-                        : firstPage;
 
-                lastScanMime = saveAsPdf ? "application/pdf" : "image/jpeg";
-                File dir = new File(getCacheDir(), "scans");
-                if (!dir.exists()) dir.mkdirs();
-                String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-                File out = new File(dir, "scan_" + ts + (saveAsPdf ? ".pdf" : ".jpg"));
-                try (FileOutputStream fos = new FileOutputStream(out)) {
-                    fos.write(outputBytes);
-                }
-                lastScanFile = out;
-
-                Bitmap preview = null;
-                int pdfPages = pages.size();
-                if (!saveAsPdf) {
-                    preview = BitmapFactory.decodeByteArray(outputBytes, 0, outputBytes.length);
-                } else {
+                if (firstIsPdf) {
+                    // Scanner returned native PDF: save directly and render page 1 preview
+                    File out = new File(dir, "scan_" + ts + ".pdf");
+                    try (FileOutputStream fos = new FileOutputStream(out)) {
+                        fos.write(firstPage);
+                    }
+                    lastScanFile = out;
+                    lastScanMime = "application/pdf";
+                    Bitmap preview = null;
+                    int pdfPages = 1;
                     try {
                         ParcelFileDescriptor pfd = ParcelFileDescriptor.open(out, ParcelFileDescriptor.MODE_READ_ONLY);
                         PdfRenderer renderer = new PdfRenderer(pfd);
@@ -263,25 +550,65 @@ public class ScanActivity extends AppCompatActivity {
                         renderer.close();
                         pfd.close();
                     } catch (Exception ignored) {}
-                }
 
-                final Bitmap finalPreview = preview;
-                final int finalPages = pdfPages;
-                mainHandler.post(() -> {
-                    btnStartScan.setEnabled(true);
-                    scanProgressBar.setProgress(100);
-                    txtScanStatus.setText("100% · Done (" + finalPages + (finalPages == 1 ? " page)" : " pages)"));
-                    if (finalPreview != null) {
-                        lastScanBitmap = finalPreview;
-                        txtScanPrompt.setVisibility(View.GONE);
-                        imgScanned.setVisibility(View.VISIBLE);
-                        imgScanned.setImageBitmap(finalPreview);
+                    final Bitmap finalPreview = preview;
+                    final int finalPages = pdfPages;
+                    mainHandler.post(() -> {
+                        clearPageFiles();
+                        btnStartScan.setEnabled(true);
+                        scanProgressBar.setProgress(100);
+                        txtScanStatus.setText("100% · Done (" + finalPages + (finalPages == 1 ? " page)" : " pages)"));
+                        if (finalPreview != null) {
+                            lastScanBitmap = finalPreview;
+                            txtScanPrompt.setVisibility(View.GONE);
+                            imgScanned.setVisibility(View.VISIBLE);
+                            imgScanned.setImageBitmap(finalPreview);
+                        }
+                        setActionIconsEnabled(true);
+                        mainHandler.postDelayed(() -> {
+                            if (!isFinishing()) layoutScanProgress.setVisibility(View.GONE);
+                        }, 1800);
+                    });
+                } else {
+                    // Disk-backed JPEG pages so user can rotate, crop, adjust, reorder, and delete before exporting
+                    List<File> savedFiles = new ArrayList<>();
+                    List<Bitmap> thumbs = new ArrayList<>();
+                    for (int i = 0; i < pages.size(); i++) {
+                        File pf = new File(dir, "scan_" + ts + "_p" + (i + 1) + ".jpg");
+                        try (FileOutputStream fos = new FileOutputStream(pf)) {
+                            fos.write(pages.get(i));
+                        }
+                        savedFiles.add(pf);
+                        Bitmap tb = BitmapFactory.decodeFile(pf.getAbsolutePath());
+                        thumbs.add(makeThumb(tb));
+                        if (tb != null) tb.recycle();
                     }
-                    setActionIconsEnabled(true);
-                    mainHandler.postDelayed(() -> {
-                        if (!isFinishing()) layoutScanProgress.setVisibility(View.GONE);
-                    }, 1800);
-                });
+                    Bitmap firstPreview = BitmapFactory.decodeFile(savedFiles.get(0).getAbsolutePath());
+                    lastScanFile = null;
+                    lastScanMime = (asPdf || pages.size() > 1) ? "application/pdf" : "image/jpeg";
+
+                    mainHandler.post(() -> {
+                        clearPageFiles();
+                        scannedPageFiles.addAll(savedFiles);
+                        pageThumbs.addAll(thumbs);
+                        activePageIdx = 0;
+                        btnStartScan.setEnabled(true);
+                        scanProgressBar.setProgress(100);
+                        txtScanStatus.setText("100% · Done (" + savedFiles.size()
+                                + (savedFiles.size() == 1 ? " page)" : " pages)"));
+                        if (firstPreview != null) {
+                            lastScanBitmap = firstPreview;
+                            txtScanPrompt.setVisibility(View.GONE);
+                            imgScanned.setVisibility(View.VISIBLE);
+                            imgScanned.setImageBitmap(firstPreview);
+                        }
+                        renderPageStrip();
+                        setActionIconsEnabled(true);
+                        mainHandler.postDelayed(() -> {
+                            if (!isFinishing()) layoutScanProgress.setVisibility(View.GONE);
+                        }, 1800);
+                    });
+                }
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     btnStartScan.setEnabled(true);
@@ -294,50 +621,179 @@ public class ScanActivity extends AppCompatActivity {
         });
     }
 
-    private void saveToDownloads() {
-        if (lastScanFile == null || !lastScanFile.exists()) return;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Downloads.DISPLAY_NAME, lastScanFile.getName());
-                values.put(MediaStore.Downloads.MIME_TYPE, lastScanMime);
-                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MyEpsonPrint");
-                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                if (uri == null) throw new Exception("Could not create Downloads entry");
-                try (InputStream in = new FileInputStream(lastScanFile);
-                     OutputStream out = getContentResolver().openOutputStream(uri)) {
+    private File buildExportFile(String baseName, boolean asPdf) throws Exception {
+        File dir = new File(getCacheDir(), "scans");
+        if (!dir.exists()) dir.mkdirs();
+        String safe = baseName.replaceAll("[^a-zA-Z0-9._-]", "_").trim();
+        if (safe.isEmpty()) safe = "Scan_" + new SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(new Date());
+
+        if (lastScanFile != null && lastScanFile.exists() && scannedPageFiles.isEmpty()) {
+            return lastScanFile;
+        }
+        if (asPdf || scannedPageFiles.size() > 1) {
+            List<byte[]> pageBytes = new ArrayList<>();
+            for (File f : scannedPageFiles) {
+                try (FileInputStream fis = new FileInputStream(f);
+                     ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
                     byte[] buf = new byte[8192];
                     int n;
-                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
+                    pageBytes.add(bos.toByteArray());
                 }
-                Toast.makeText(this, "Saved to Downloads/MyEpsonPrint/" + lastScanFile.getName(), Toast.LENGTH_LONG).show();
-            } else {
-                shareLastScan();
             }
-        } catch (Exception e) {
-            Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            byte[] merged = PrintHelper.mergeImagesToPdf(pageBytes);
+            File out = new File(dir, safe.endsWith(".pdf") ? safe : (safe + ".pdf"));
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write(merged);
+            }
+            return out;
+        }
+        File out = new File(dir, safe.endsWith(".jpg") ? safe : (safe + ".jpg"));
+        copyFile(scannedPageFiles.get(0), out);
+        return out;
+    }
+
+    private void showSaveDialog() {
+        if (lastScanFile == null && scannedPageFiles.isEmpty()) return;
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (18 * d);
+        panel.setPadding(pad, (int) (10 * d), pad, 0);
+
+        String defaultName = "Scan_" + new SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(new Date());
+        EditText edtName = new EditText(this);
+        edtName.setSingleLine(true);
+        edtName.setText(defaultName);
+        edtName.setHint("File name");
+        panel.addView(edtName);
+
+        boolean multi = scannedPageFiles.size() > 1;
+        boolean nativePdf = lastScanFile != null && scannedPageFiles.isEmpty();
+
+        RadioGroup rg = new RadioGroup(this);
+        RadioButton rbPdf = new RadioButton(this);
+        rbPdf.setId(View.generateViewId());
+        rbPdf.setText(multi ? "Single PDF (" + scannedPageFiles.size() + " pages)" : "PDF (.pdf)");
+        rg.addView(rbPdf);
+
+        RadioButton rbJpg = new RadioButton(this);
+        rbJpg.setId(View.generateViewId());
+        rbJpg.setText(multi ? "Multiple JPEGs (.jpg)" : "JPEG (.jpg)");
+        if (nativePdf) rbJpg.setEnabled(false);
+        rg.addView(rbJpg);
+
+        boolean defaultPdf = nativePdf || multi || "application/pdf".equals(lastScanMime);
+        rg.check(defaultPdf ? rbPdf.getId() : rbJpg.getId());
+        panel.addView(rg);
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Save Scan")
+                .setView(panel)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (dlg, w) -> {
+                    String name = edtName.getText() == null ? defaultName : edtName.getText().toString().trim();
+                    if (name.isEmpty()) name = defaultName;
+                    boolean savePdf = rg.getCheckedRadioButtonId() == rbPdf.getId();
+                    saveWithOptions(name, savePdf, multi && !savePdf);
+                })
+                .show();
+    }
+
+    private void saveWithOptions(String baseName, boolean asPdf, boolean multipleJpegs) {
+        executor.execute(() -> {
+            try {
+                if (multipleJpegs) {
+                    int saved = 0;
+                    for (int i = 0; i < scannedPageFiles.size(); i++) {
+                        String fileName = baseName + "_page" + (i + 1) + ".jpg";
+                        writeToDownloads(scannedPageFiles.get(i), fileName, "image/jpeg");
+                        saved++;
+                    }
+                    final int count = saved;
+                    mainHandler.post(() -> Toast.makeText(this,
+                            "Saved " + count + " JPEGs to Downloads/MyEpsonPrint", Toast.LENGTH_LONG).show());
+                } else {
+                    File export = buildExportFile(baseName, asPdf);
+                    String mime = asPdf ? "application/pdf" : "image/jpeg";
+                    writeToDownloads(export, export.getName(), mime);
+                    mainHandler.post(() -> Toast.makeText(this,
+                            "Saved to Downloads/MyEpsonPrint/" + export.getName(), Toast.LENGTH_LONG).show());
+                }
+            } catch (Exception e) {
+                mainHandler.post(() -> Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private void writeToDownloads(File src, String displayName, String mime) throws Exception {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
+            values.put(MediaStore.Downloads.MIME_TYPE, mime);
+            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MyEpsonPrint");
+            Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new Exception("Could not create Downloads entry");
+            try (InputStream in = new FileInputStream(src);
+                 OutputStream out = getContentResolver().openOutputStream(uri)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+        } else {
+            shareLastScan();
+        }
+    }
+
+    private static void copyFile(File src, File dst) throws Exception {
+        try (InputStream in = new FileInputStream(src);
+             OutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
         }
     }
 
     private void shareLastScan() {
-        if (lastScanFile == null) return;
-        Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", lastScanFile);
-        Intent share = new Intent(Intent.ACTION_SEND);
-        share.setType(lastScanMime);
-        share.putExtra(Intent.EXTRA_STREAM, uri);
-        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivity(Intent.createChooser(share, "Save or Share Scan"));
+        if (lastScanFile == null && scannedPageFiles.isEmpty()) return;
+        executor.execute(() -> {
+            try {
+                boolean asPdf = "application/pdf".equals(lastScanMime) || scannedPageFiles.size() > 1;
+                File export = buildExportFile("Scan_" + System.currentTimeMillis(), asPdf);
+                String mime = asPdf ? "application/pdf" : "image/jpeg";
+                mainHandler.post(() -> {
+                    Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", export);
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType(mime);
+                    share.putExtra(Intent.EXTRA_STREAM, uri);
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(share, "Save or Share Scan"));
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> Toast.makeText(this, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        });
     }
 
     private void printLastScan() {
-        if (lastScanFile == null) return;
-        Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", lastScanFile);
-        Intent i = new Intent(this, PrintActivity.class);
-        i.setData(uri);
-        i.putExtra("isPdf", lastScanMime.equals("application/pdf"));
-        i.putExtra("printer", printer);
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivity(i);
+        if (lastScanFile == null && scannedPageFiles.isEmpty()) return;
+        executor.execute(() -> {
+            try {
+                boolean asPdf = "application/pdf".equals(lastScanMime) || scannedPageFiles.size() > 1;
+                File export = buildExportFile("Scan_" + System.currentTimeMillis(), asPdf);
+                mainHandler.post(() -> {
+                    Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", export);
+                    Intent i = new Intent(this, PrintActivity.class);
+                    i.setData(uri);
+                    i.putExtra("isPdf", asPdf);
+                    i.putExtra("printer", printer);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(i);
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> Toast.makeText(this, "Print failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        });
     }
 
     @Override
@@ -352,6 +808,7 @@ public class ScanActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        clearPageFiles();
         executor.shutdownNow();
     }
 }

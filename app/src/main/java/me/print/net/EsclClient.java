@@ -33,12 +33,14 @@ public class EsclClient {
         public int resolutionDpi = 300;
         public String format = "image/jpeg";
         public boolean isA4 = true;
+        public boolean duplex = false;
     }
 
     public static class ScanCapabilities {
         public boolean available = false;
         public boolean hasPlaten = true;
         public boolean hasAdf = false;
+        public boolean supportsAdfDuplex = false;
         public String makeAndModel = "";
         public String version = "";
         public int maxWidth = 0;
@@ -84,9 +86,15 @@ public class EsclClient {
         return best;
     }
 
-    private static String buildScanXml(String version, boolean includeRegions, boolean includeIntent,
-                                       int width, int height, String source, String colorMode,
-                                       int dpi, String format) {
+    public static String buildScanXml(String version, boolean includeRegions, boolean includeIntent,
+                                      int width, int height, String source, String colorMode,
+                                      int dpi, String format) {
+        return buildScanXml(version, includeRegions, includeIntent, width, height, source, colorMode, dpi, format, false);
+    }
+
+    public static String buildScanXml(String version, boolean includeRegions, boolean includeIntent,
+                                      int width, int height, String source, String colorMode,
+                                      int dpi, String format, boolean duplex) {
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
                 .append("<scan:ScanSettings xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\" ")
@@ -103,8 +111,11 @@ public class EsclClient {
                     .append("<pwg:Height>").append(height).append("</pwg:Height>")
                     .append("</pwg:ScanRegion></pwg:ScanRegions>");
         }
-        sb.append("<scan:InputSource>").append(source).append("</scan:InputSource>")
-                .append("<scan:ColorMode>").append(colorMode).append("</scan:ColorMode>")
+        sb.append("<scan:InputSource>").append(source).append("</scan:InputSource>");
+        if (duplex && "Feeder".equalsIgnoreCase(source)) {
+            sb.append("<scan:Duplex>true</scan:Duplex>");
+        }
+        sb.append("<scan:ColorMode>").append(colorMode).append("</scan:ColorMode>")
                 .append("<scan:XResolution>").append(dpi).append("</scan:XResolution>")
                 .append("<scan:YResolution>").append(dpi).append("</scan:YResolution>")
                 .append("<pwg:DocumentFormat>").append(format).append("</pwg:DocumentFormat>")
@@ -196,20 +207,21 @@ public class EsclClient {
         String bestColor = chooseBestOption(opts.colorMode, caps.colorModes, "RGB24");
         int bestDpi = chooseNearestDpi(opts.resolutionDpi, caps.discreteResolutions);
 
+        boolean useDuplex = opts.duplex && "Feeder".equalsIgnoreCase(opts.inputSource) && caps.supportsAdfDuplex;
         // Build progressively simpler eSCL payloads so Epson L6390/L6460 firmware accepts at least one
         String[] payloads = new String[]{
                 // 1. Negotiated from /ScannerCapabilities (advertised Version, Format, ColorMode, DPI)
-                buildScanXml(ver, true, true, width, height, opts.inputSource, bestColor, bestDpi, bestFormat),
+                buildScanXml(ver, true, true, width, height, opts.inputSource, bestColor, bestDpi, bestFormat, useDuplex),
                 // 2. eSCL 2.0 with ScanRegions, NO Intent
-                buildScanXml("2.0", true, false, width, height, opts.inputSource, bestColor, bestDpi, bestFormat),
+                buildScanXml("2.0", true, false, width, height, opts.inputSource, bestColor, bestDpi, bestFormat, useDuplex),
                 // 3. eSCL 2.0 minimal, NO ScanRegions, negotiated format
-                buildScanXml("2.0", false, false, width, height, opts.inputSource, bestColor, bestDpi, bestFormat),
+                buildScanXml("2.0", false, false, width, height, opts.inputSource, bestColor, bestDpi, bestFormat, useDuplex),
                 // 4. Baseline safe: eSCL 2.63, RGB24, nearest 300 DPI, image/jpeg
                 buildScanXml("2.63", true, false, width, height, opts.inputSource, "RGB24",
-                        chooseNearestDpi(300, caps.discreteResolutions), "image/jpeg"),
+                        chooseNearestDpi(300, caps.discreteResolutions), "image/jpeg", false),
                 // 5. Ultra-minimal: eSCL 2.0, RGB24, nearest 150 DPI, image/jpeg (no regions)
                 buildScanXml("2.0", false, false, width, height, opts.inputSource, "RGB24",
-                        chooseNearestDpi(150, caps.discreteResolutions), "image/jpeg")
+                        chooseNearestDpi(150, caps.discreteResolutions), "image/jpeg", false)
         };
 
         PostResult pr = null;
@@ -345,7 +357,8 @@ public class EsclClient {
         sb.append("eSCL URL: ").append(base).append("\n");
         sb.append("Model: ").append(caps.makeAndModel).append("\n");
         sb.append("Version: ").append(caps.version).append(" | Max: ").append(caps.maxWidth).append("x").append(caps.maxHeight).append("\n");
-        sb.append("Platen: ").append(caps.hasPlaten).append(" | ADF: ").append(caps.hasAdf).append("\n");
+        sb.append("Platen: ").append(caps.hasPlaten).append(" | ADF: ").append(caps.hasAdf)
+                .append(" | ADF Duplex: ").append(caps.supportsAdfDuplex).append("\n");
         sb.append("Formats: ").append(caps.documentFormats).append("\n");
         sb.append("ColorModes: ").append(caps.colorModes).append("\n");
         sb.append("DPIs: ").append(caps.discreteResolutions).append("\n");
@@ -514,6 +527,23 @@ public class EsclClient {
     }
 
     private static void parseCapabilities(String xml, ScanCapabilities caps) {
+        parseCapabilitiesXml(xml, caps);
+    }
+
+    /**
+     * Pure helper parsing eSCL /ScannerCapabilities XML (including AdfDuplexInputCaps / Duplex).
+     * Works with both XmlPullParser (Android) and lightweight fallback tag matching (JVM unit tests).
+     */
+    public static void parseCapabilitiesXml(String xml, ScanCapabilities caps) {
+        if (xml == null || xml.isEmpty() || caps == null) return;
+        String lower = xml.toLowerCase();
+        if (lower.contains("adfduplexinputcaps")) {
+            caps.hasAdf = true;
+            caps.supportsAdfDuplex = true;
+        }
+        if (lower.contains("<scan:duplex>true</scan:duplex>") || lower.contains("<duplex>true</duplex>")) {
+            caps.supportsAdfDuplex = true;
+        }
         try {
             XmlPullParserFactory f = XmlPullParserFactory.newInstance();
             f.setNamespaceAware(true);
@@ -526,6 +556,10 @@ public class EsclClient {
                     currentTag = p.getName();
                     if ("Platen".equalsIgnoreCase(currentTag)) caps.hasPlaten = true;
                     if ("Adf".equalsIgnoreCase(currentTag)) caps.hasAdf = true;
+                    if ("AdfDuplexInputCaps".equalsIgnoreCase(currentTag)) {
+                        caps.hasAdf = true;
+                        caps.supportsAdfDuplex = true;
+                    }
                 } else if (ev == XmlPullParser.TEXT) {
                     String txt = p.getText();
                     if (txt != null && !txt.trim().isEmpty()) {
@@ -534,6 +568,8 @@ public class EsclClient {
                             caps.makeAndModel = val;
                         } else if ("Version".equalsIgnoreCase(currentTag) && caps.version.isEmpty()) {
                             caps.version = val;
+                        } else if ("Duplex".equalsIgnoreCase(currentTag) && "true".equalsIgnoreCase(val)) {
+                            caps.supportsAdfDuplex = true;
                         } else if ("MaxWidth".equalsIgnoreCase(currentTag)) {
                             try { int w = Integer.parseInt(val); if (caps.maxWidth == 0 || w > caps.maxWidth) caps.maxWidth = w; } catch (Exception ignored) {}
                         } else if ("MaxHeight".equalsIgnoreCase(currentTag)) {

@@ -88,6 +88,42 @@
                 android:visibility="gone"
                 android:contentDescription="Scanned preview" />
 
+            <me.print.ui.CropOverlayView
+                android:id="@+id/cropOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/layoutCropBar"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|center_horizontal"
+                android:layout_marginTop="10dp"
+                android:background="#E6FFFFFF"
+                android:elevation="4dp"
+                android:orientation="horizontal"
+                android:padding="4dp"
+                android:visibility="gone">
+
+                <Button
+                    android:id="@+id/btnCropCancel"
+                    style="@style/Widget.MaterialComponents.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:text="Cancel"
+                    android:textColor="#555555" />
+
+                <Button
+                    android:id="@+id/btnCropApply"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:backgroundTint="#002B80"
+                    android:text="Apply Crop"
+                    android:textColor="#FFFFFF" />
+            </LinearLayout>
+
             <TextView
                 android:id="@+id/txtScanPrompt"
                 android:layout_width="match_parent"
@@ -131,6 +167,69 @@
         </FrameLayout>
     </FrameLayout>
 
+    <!-- Multi-page ADF Thumbnail Strip (reorder / delete / select) -->
+    <LinearLayout
+        android:id="@+id/layoutScanPagesBar"
+        android:layout_width="match_parent"
+        android:layout_height="72dp"
+        android:background="#2B2B2B"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:visibility="gone">
+
+        <HorizontalScrollView
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/layoutScanThumbs"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp" />
+        </HorizontalScrollView>
+
+        <TextView
+            android:id="@+id/btnScanPageLeft"
+            android:layout_width="36dp"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="‹"
+            android:textColor="#FFFFFF"
+            android:textSize="26sp"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?attr/selectableItemBackground" />
+
+        <TextView
+            android:id="@+id/btnScanPageRight"
+            android:layout_width="36dp"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="›"
+            android:textColor="#FFFFFF"
+            android:textSize="26sp"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?attr/selectableItemBackground" />
+
+        <TextView
+            android:id="@+id/btnScanPageDelete"
+            android:layout_width="38dp"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="✕"
+            android:textColor="#FCA5A5"
+            android:textSize="18sp"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?attr/selectableItemBackground" />
+    </LinearLayout>
+
     <!-- Thin dark-blue top rule -->
     <View
         android:layout_width="match_parent"
@@ -149,7 +248,7 @@
 
         <ImageButton
             android:id="@+id/btnSaveScan"
-            android:layout_width="54dp"
+            android:layout_width="44dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_save_scan"
@@ -159,7 +258,7 @@
 
         <ImageButton
             android:id="@+id/btnShareScan"
-            android:layout_width="54dp"
+            android:layout_width="44dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_mail_scan"
@@ -169,7 +268,7 @@
 
         <ImageButton
             android:id="@+id/btnPrintScan"
-            android:layout_width="48dp"
+            android:layout_width="42dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_print_small"
@@ -179,7 +278,7 @@
 
         <ImageButton
             android:id="@+id/btnRotateScan"
-            android:layout_width="48dp"
+            android:layout_width="40dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@android:drawable/ic_menu_rotate"
@@ -187,6 +286,28 @@
             android:alpha="0.3"
             android:enabled="false"
             android:contentDescription="Rotate 90 degrees" />
+
+        <ImageButton
+            android:id="@+id/btnCropScan"
+            android:layout_width="40dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@android:drawable/ic_menu_crop"
+            android:tint="#002B80"
+            android:alpha="0.3"
+            android:enabled="false"
+            android:contentDescription="Crop scan" />
+
+        <ImageButton
+            android:id="@+id/btnAdjustScan"
+            android:layout_width="40dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@android:drawable/ic_menu_manage"
+            android:tint="#002B80"
+            android:alpha="0.3"
+            android:enabled="false"
+            android:contentDescription="Adjust brightness and contrast" />
 
         <View
             android:layout_width="0dp"
