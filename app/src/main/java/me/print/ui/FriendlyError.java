@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.Intent;
 import android.provider.Settings;
 
+import java.util.Locale;
+
 /**
  * Converts technical HTTP/IPP/TLS error strings into warm, plain English messages
  * with a small "Details" button for raw diagnostic text.
@@ -23,19 +25,42 @@ public class FriendlyError {
     }
 
     public static Described describe(String rawError) {
-        String r = rawError == null ? "" : rawError;
-        String lower = r.toLowerCase();
+        return describe(rawError, false);
+    }
 
-        if (lower.contains("certificate mismatch") || lower.contains("cert")) {
+    public static Described describe(String rawError, boolean isScan) {
+        String r = rawError == null ? "" : rawError;
+        String lower = r.toLowerCase(Locale.US);
+
+        if (lower.contains("certificate mismatch") || lower.contains("tls pin")
+                || lower.contains("sslhandshake") || lower.contains("certpath")) {
             return new Described(
                     "Printer Security Update Needed",
-                    "This printer's security certificate changed (often after a printer update). Tap Reset Pin in Manage Saved Printers and try again.",
+                    "This printer's security certificate changed (often after a printer update). Tap Reset TLS Pin in Manage Saved Printers and try again.",
                     r);
         }
         if (lower.contains("409") || lower.contains("busy") || lower.contains("0x507")) {
             return new Described(
                     "Printer Is Busy",
                     "The printer is finishing another job or waking up. Please wait a moment and try again.",
+                    r);
+        }
+        if (lower.contains("0x401") || lower.contains("0x403") || lower.contains("not authorized") || lower.contains("forbidden")) {
+            return new Described(
+                    "Permission Required",
+                    "The printer requires authorization for this action. Check the printer's web settings or panel.",
+                    r);
+        }
+        if (lower.contains("0x40c") || lower.contains("document format error")) {
+            return new Described(
+                    "File Could Not Be Read",
+                    "The printer reported an error reading the file data. Try printing again.",
+                    r);
+        }
+        if (lower.contains("0x500") || lower.contains("internal error")) {
+            return new Described(
+                    "Printer Error",
+                    "The printer hit an internal error. Wait a few seconds or restart the printer and try again.",
                     r);
         }
         if (lower.contains("0x40a") || lower.contains("format not supported")) {
@@ -52,7 +77,7 @@ public class FriendlyError {
         }
         if (lower.contains("404") || lower.contains("not reachable")) {
             return new Described(
-                    "Cannot Reach Scanner",
+                    isScan ? "Cannot Reach Scanner" : "Cannot Reach Printer",
                     "Check that the printer is turned on and your phone is connected to the printer's Wi-Fi.",
                     r);
         }
@@ -75,8 +100,13 @@ public class FriendlyError {
 
     public static void show(Activity activity, String rawError,
                             String actionLabel, Runnable onAction) {
+        show(activity, rawError, false, actionLabel, onAction);
+    }
+
+    public static void show(Activity activity, String rawError, boolean isScan,
+                            String actionLabel, Runnable onAction) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        Described d = describe(rawError);
+        Described d = describe(rawError, isScan);
 
         AppDialog.Builder builder = new AppDialog.Builder(activity)
                 .setTitle(d.title)
@@ -85,7 +115,9 @@ public class FriendlyError {
 
         if (actionLabel != null && onAction != null) {
             builder.setPositiveButton(actionLabel, onAction);
-        } else if (d.title.equals("Printer Not Connected") || d.title.equals("Cannot Reach Scanner")) {
+        } else if (d.title.equals("Printer Not Connected")
+                || d.title.equals("Cannot Reach Scanner")
+                || d.title.equals("Cannot Reach Printer")) {
             builder.setPositiveButton("Open Wi-Fi Settings", () -> {
                 try {
                     activity.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));

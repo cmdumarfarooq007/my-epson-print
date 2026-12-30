@@ -88,7 +88,7 @@ public class CropOverlayView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (boundsRect.isEmpty() && w > 0 && h > 0) {
+        if (w > 0 && h > 0 && (boundsRect.isEmpty() || w != oldw || h != oldh)) {
             setImageBounds(new RectF(0, 0, w, h));
         }
     }

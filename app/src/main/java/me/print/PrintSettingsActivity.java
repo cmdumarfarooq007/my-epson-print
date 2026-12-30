@@ -95,6 +95,8 @@ public class PrintSettingsActivity extends AppCompatActivity {
     private int pageCount = 1;
     private int pageFrom = 1;
     private int pageTo = 1;
+    private LocalPrefs.PrintSettings initialSettings;
+    private String initialPrinterKey = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -108,9 +110,11 @@ public class PrintSettingsActivity extends AppCompatActivity {
 
         printer = LocalPrefs.loadPrinter(this);
         String key = printer != null ? printer.getUniqueKey() : "";
+        initialPrinterKey = key;
         caps = LocalPrefs.loadCapabilities(this, key);
         settings = LocalPrefs.loadPrintSettings(this, key);
         caps.clamp(settings);
+        initialSettings = copyPrintSettings(settings);
 
         copies = getIntent().getIntExtra(EXTRA_COPIES, 1);
         nUp = 1;
@@ -120,7 +124,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
         pageFrom = Math.max(1, Math.min(pageCount, getIntent().getIntExtra(EXTRA_PAGE_FROM, 1)));
         pageTo = Math.max(pageFrom, Math.min(pageCount, getIntent().getIntExtra(EXTRA_PAGE_TO, pageCount)));
 
-        findViewById(R.id.btnSettingsBack).setOnClickListener(v -> finishWithResult());
+        findViewById(R.id.btnSettingsBack).setOnClickListener(v -> cancelAndFinish());
         findViewById(R.id.btnSettingsDone).setOnClickListener(v -> finishWithResult());
         findViewById(R.id.btnSettingsEnterIp).setOnClickListener(v -> showQuickEnterIpDialog());
         btnRefresh.setOnClickListener(v -> {
@@ -477,7 +481,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
-        finishWithResult();
+        cancelAndFinish();
     }
 
     private void renderRows() {
@@ -525,8 +529,8 @@ public class PrintSettingsActivity extends AppCompatActivity {
         list.addView(copiesRow);
         addDivider();
 
-        // 2. Printing Range (PDFs only)
-        if (isPdf) {
+        // 2. Printing Range (multi-page PDFs only)
+        if (isPdf && pageCount > 1) {
             String rangeLabel = (pageFrom == 1 && pageTo == pageCount)
                     ? "Print All"
                     : ("Pages " + pageFrom + "–" + pageTo);
@@ -561,11 +565,21 @@ public class PrintSettingsActivity extends AppCompatActivity {
                 new boolean[]{caps.supportsMediaTypeIndex(0), caps.supportsMediaTypeIndex(1), caps.supportsMediaTypeIndex(2)},
                 settings.mediaTypeIdx, w -> settings.mediaTypeIdx = w);
 
-        // 5. Layout (hide row completely if borderless is unsupported)
-        if (caps.supportsBorderless) {
+        // 5. Layout (Photos on compatible sizes only — hide for PDFs, Envelopes, Legal, B5, A5, A6)
+        String activeKwLower = activeKw == null ? "" : activeKw.toLowerCase(java.util.Locale.US);
+        boolean sizeAllowsBorderless = !(activeKwLower.contains("envelope")
+                || activeKwLower.contains("number-10")
+                || activeKwLower.contains("_legal_")
+                || activeKwLower.contains("_b5_")
+                || activeKwLower.contains("_b6_")
+                || activeKwLower.contains("_a5_")
+                || activeKwLower.contains("_a6_"));
+        if (!isPdf && caps.supportsBorderless && sizeAllowsBorderless) {
             addRow("Layout", settings.borderless ? "Borderless" : "Borders", v ->
                     pick("Layout", new String[]{"Borders", "Borderless"}, settings.borderless ? 1 : 0,
                             w -> settings.borderless = (w == 1)));
+        } else if (settings.borderless && (!sizeAllowsBorderless || isPdf)) {
+            settings.borderless = false;
         }
 
         // 6. Print Quality (filtered to supported)
@@ -587,8 +601,8 @@ public class PrintSettingsActivity extends AppCompatActivity {
                             w -> settings.grayscale = (w == 1)));
         }
 
-        // 9. 2-Sided Printing (strictly hide if printer does not support duplex)
-        if (caps.supportsAnyDuplex()) {
+        // 9. 2-Sided Printing (Documents only & strictly hide if printer does not support duplex)
+        if (isPdf && caps.supportsAnyDuplex()) {
             addFilteredRow("2-Sided Printing", DUPLEX_LABELS,
                     new boolean[]{true, caps.supportsDuplexLongEdge, caps.supportsDuplexShortEdge},
                     settings.duplexIdx, w -> settings.duplexIdx = w);
@@ -682,31 +696,77 @@ public class PrintSettingsActivity extends AppCompatActivity {
         box.addView(lblTo);
         box.addView(edtTo);
 
-        new AppDialog.Builder(this)
+        final AppDialog.Builder rangeBuilder = new AppDialog.Builder(this)
                 .setTitle("Printing Range (1–" + pageCount + ")")
                 .setView(box)
-                .setPositiveButton("Apply", () -> {
-                    try {
-                        int f = Integer.parseInt(edtFrom.getText().toString().trim());
-                        int t = Integer.parseInt(edtTo.getText().toString().trim());
-                        f = Math.max(1, Math.min(pageCount, f));
-                        t = Math.max(1, Math.min(pageCount, t));
-                        if (f > t) { int tmp = f; f = t; t = tmp; }
-                        pageFrom = f;
-                        pageTo = t;
-                    } catch (Exception ignored) {
-                        pageFrom = 1;
-                        pageTo = pageCount;
-                    }
-                    renderRows();
-                })
                 .setNeutralButton("Print All", () -> {
                     pageFrom = 1;
                     pageTo = pageCount;
                     renderRows();
                 })
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setNegativeButton("Cancel", null);
+        final android.app.Dialog[] dlgRef = new android.app.Dialog[1];
+        rangeBuilder.setPositiveButtonKeepOpen("Apply", () -> {
+            String fStr = edtFrom.getText().toString().trim();
+            String tStr = edtTo.getText().toString().trim();
+            int f, t;
+            try {
+                f = Integer.parseInt(fStr);
+            } catch (Exception e) {
+                edtFrom.setError("Enter 1–" + pageCount);
+                return;
+            }
+            try {
+                t = Integer.parseInt(tStr);
+            } catch (Exception e) {
+                edtTo.setError("Enter 1–" + pageCount);
+                return;
+            }
+            if (f < 1 || f > pageCount) {
+                edtFrom.setError("Enter 1–" + pageCount);
+                return;
+            }
+            if (t < 1 || t > pageCount) {
+                edtTo.setError("Enter 1–" + pageCount);
+                return;
+            }
+            if (f > t) {
+                edtTo.setError("Must be ≥ " + f);
+                return;
+            }
+            pageFrom = f;
+            pageTo = t;
+            if (dlgRef[0] != null && dlgRef[0].isShowing()) dlgRef[0].dismiss();
+            renderRows();
+        });
+        dlgRef[0] = rangeBuilder.show();
+    }
+
+    private static LocalPrefs.PrintSettings copyPrintSettings(LocalPrefs.PrintSettings src) {
+        LocalPrefs.PrintSettings c = new LocalPrefs.PrintSettings();
+        if (src == null) return c;
+        c.paper = src.paper;
+        c.mediaKeyword = src.mediaKeyword;
+        c.borderless = src.borderless;
+        c.grayscale = src.grayscale;
+        c.qualityIdx = src.qualityIdx;
+        c.duplexIdx = src.duplexIdx;
+        c.useSystemPrint = src.useSystemPrint;
+        c.mediaTypeIdx = src.mediaTypeIdx;
+        c.paperSourceIdx = src.paperSourceIdx;
+        c.printDate = src.printDate;
+        c.autoCorrect = src.autoCorrect;
+        c.sharpness = src.sharpness;
+        return c;
+    }
+
+    private void cancelAndFinish() {
+        String curKey = printer != null ? printer.getUniqueKey() : "";
+        if (initialSettings != null && curKey.equals(initialPrinterKey)) {
+            LocalPrefs.savePrintSettings(this, initialPrinterKey, initialSettings);
+        }
+        setResult(RESULT_CANCELED);
+        finish();
     }
 
     private interface Choice {

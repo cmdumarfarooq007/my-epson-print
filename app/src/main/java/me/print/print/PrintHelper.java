@@ -101,7 +101,35 @@ public class PrintHelper {
         }
     }
 
+    public static String readExifDateLabel(Context ctx, Uri uri) {
+        if (ctx != null && uri != null) {
+            try (InputStream is = ctx.getContentResolver().openInputStream(uri)) {
+                if (is != null) {
+                    android.media.ExifInterface exif = new android.media.ExifInterface(is);
+                    String raw = exif.getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL);
+                    if (raw == null || raw.trim().isEmpty()) {
+                        raw = exif.getAttribute(android.media.ExifInterface.TAG_DATETIME);
+                    }
+                    if (raw != null && raw.trim().length() >= 10) {
+                        // EXIF format: "yyyy:MM:dd HH:mm:ss"
+                        Date parsed = new SimpleDateFormat("yyyy:MM:dd", Locale.US)
+                                .parse(raw.trim().substring(0, 10));
+                        if (parsed != null) {
+                            return new SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(parsed);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return new SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(new Date());
+    }
+
     public static Bitmap applyPhotoEffects(Bitmap src, boolean autoCorrect, boolean sharpness, boolean printDate) {
+        return applyPhotoEffects(src, autoCorrect, sharpness, printDate, null);
+    }
+
+    public static Bitmap applyPhotoEffects(Bitmap src, boolean autoCorrect, boolean sharpness,
+                                           boolean printDate, String customDateLabel) {
         if (src == null || (!autoCorrect && !sharpness && !printDate)) return src;
         Bitmap out = src.copy(Bitmap.Config.ARGB_8888, true);
         Canvas c = new Canvas(out);
@@ -120,7 +148,9 @@ public class PrintHelper {
             c.drawBitmap(src, 0, 0, p);
         }
         if (printDate) {
-            String dateStr = new SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(new Date());
+            String dateStr = (customDateLabel != null && !customDateLabel.trim().isEmpty())
+                    ? customDateLabel.trim()
+                    : new SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(new Date());
             float textSize = Math.max(20f, Math.min(src.getWidth(), src.getHeight()) * 0.035f);
             float pad = textSize * 0.7f;
             Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);

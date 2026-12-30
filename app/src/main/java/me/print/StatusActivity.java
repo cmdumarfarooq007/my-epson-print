@@ -56,6 +56,7 @@ public class StatusActivity extends AppCompatActivity {
                 PrinterWifiHelper.showWifiDisabledDialog(this);
                 return;
             }
+            v.animate().rotationBy(360f).setDuration(450).start();
             loadStatus();
         });
         findViewById(R.id.rowPrinterSelect).setOnClickListener(v -> openPrinterPicker());
@@ -138,9 +139,15 @@ public class StatusActivity extends AppCompatActivity {
                 } else if (st.stateCode == 5) {
                     txtStatusState.setText("Attention");
                     txtStatusState.setTextColor(Color.parseColor("#C5221F"));
-                    txtStatusReasons.setText(st.stateReasons.isEmpty()
-                            ? "Check printer display."
-                            : String.join(", ", st.stateReasons));
+                    me.print.util.PrinterAlertMapper.Alert alert =
+                            me.print.util.PrinterAlertMapper.mostSevere(st.stateReasons);
+                    if (alert != null) {
+                        txtStatusReasons.setText(alert.title + " — " + alert.guidance);
+                    } else {
+                        txtStatusReasons.setText(st.stateReasons.isEmpty()
+                                ? "Check printer display."
+                                : String.join(", ", st.stateReasons));
+                    }
                 } else {
                     txtStatusState.setText("Ready");
                     txtStatusState.setTextColor(Color.BLACK);
@@ -194,7 +201,10 @@ public class StatusActivity extends AppCompatActivity {
 
     private String cleanInkLabel(String raw) {
         if (raw == null) return "Ink";
-        String l = raw.toLowerCase();
+        String l = raw.toLowerCase(java.util.Locale.US);
+        if (l.contains("photo") && (l.contains("black") || l.contains("bk"))) return "Photo Black";
+        if (l.contains("matte") && (l.contains("black") || l.contains("bk"))) return "Matte Black";
+        if (l.contains("pigment") && (l.contains("black") || l.contains("bk"))) return "Pigment Black";
         if (l.contains("black") || l.contains("bk")) return "Black";
         if (l.contains("cyan")) return "Cyan";
         if (l.contains("magenta")) return "Magenta";
@@ -249,22 +259,36 @@ public class StatusActivity extends AppCompatActivity {
             note.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             note.setPadding((int) (8 * d), 0, 0, 0);
             gauge.addView(note);
-        } else if (pct > 0) {
-            LinearLayout fillWrap = new LinearLayout(this);
-            fillWrap.setOrientation(LinearLayout.HORIZONTAL);
-            fillWrap.setWeightSum(100f);
+        } else {
+            if (pct > 0) {
+                LinearLayout fillWrap = new LinearLayout(this);
+                fillWrap.setOrientation(LinearLayout.HORIZONTAL);
+                fillWrap.setWeightSum(100f);
 
-            View fill = new View(this);
-            int color;
-            try {
-                color = Color.parseColor(hexColor);
-            } catch (Exception e) {
-                color = Color.BLACK;
+                View fill = new View(this);
+                int color;
+                try {
+                    color = Color.parseColor(hexColor);
+                } catch (Exception e) {
+                    color = Color.BLACK;
+                }
+                fill.setBackgroundColor(color);
+                fillWrap.addView(fill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, pct));
+                gauge.addView(fillWrap, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             }
-            fill.setBackgroundColor(color);
-            fillWrap.addView(fill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, pct));
-            gauge.addView(fillWrap, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            TextView pctLbl = new TextView(this);
+            pctLbl.setText(pct + "%");
+            pctLbl.setTextSize(11.5f);
+            pctLbl.setTypeface(null, Typeface.BOLD);
+            pctLbl.setTextColor(Color.parseColor("#111827"));
+            pctLbl.setBackgroundColor(Color.parseColor("#D9FFFFFF"));
+            pctLbl.setPadding((int) (5 * d), 0, (int) (5 * d), 0);
+            FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.END | Gravity.CENTER_VERTICAL);
+            plp.rightMargin = (int) (4 * d);
+            gauge.addView(pctLbl, plp);
         }
 
         parent.addView(row);

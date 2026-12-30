@@ -55,6 +55,7 @@ public class PrintActivity extends AppCompatActivity {
     private String incomingMime = "";
     private PrinterInfo printer;
     private android.app.Dialog activeProgressDlg;
+    private android.app.Dialog activePasswordDlg;
     private Bitmap loadedBitmap;
     // Memory-safe: store lightweight PhotoItem metadata + small thumbnails instead of full-res Bitmaps
     private final ArrayList<PhotoItem> photoItems = new ArrayList<>();
@@ -99,6 +100,10 @@ public class PrintActivity extends AppCompatActivity {
 
     private final ActivityResultLauncher<Intent> settingsLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() != RESULT_OK) return;
+                String oldMedia = settings != null ? settings.mediaKeyword : "";
+                int oldPaper = settings != null ? settings.paper : 0;
+                boolean oldBorderless = settings != null && settings.borderless;
                 printer = LocalPrefs.loadPrinter(this);
                 String pKey = printer != null ? printer.getUniqueKey() : "";
                 settings = LocalPrefs.loadPrintSettings(this, pKey);
@@ -112,11 +117,27 @@ public class PrintActivity extends AppCompatActivity {
                 }
                 updatePaperBadge();
                 if (!isPdf) {
+                    boolean layoutChanged = !java.util.Objects.equals(oldMedia, settings.mediaKeyword)
+                            || oldPaper != settings.paper
+                            || oldBorderless != settings.borderless;
+                    if (!layoutChanged && printCanvas != null) {
+                        hasRestoredCanvasPlacement = true;
+                        restoredCx = printCanvas.getCenterXNorm();
+                        restoredCy = printCanvas.getCenterYNorm();
+                        restoredWf = printCanvas.getWidthFrac();
+                    }
                     refreshPhotoCanvas();
                 } else {
+                    applyPdfGrayscaleFilter();
+                    int minIdx = Math.max(0, pageFrom - 1);
+                    int maxIdx = Math.max(minIdx, Math.min(pdfPageCount - 1, pageTo - 1));
+                    if (currentPdfPage < minIdx || currentPdfPage > maxIdx) {
+                        currentPdfPage = minIdx;
+                        renderPdfPreviewPage(currentPdfPage);
+                    }
                     String rng = (pageFrom == 1 && pageTo == pdfPageCount)
-                            ? "Print All" : ("Pages " + pageFrom + "–" + pageTo);
-                    txtPrintStatus.setText(rng);
+                            ? "" : ("Pages " + pageFrom + "–" + pageTo);
+                    setStatusText(rng);
                 }
             });
 
@@ -146,6 +167,7 @@ public class PrintActivity extends AppCompatActivity {
         btnPrint = findViewById(R.id.btnPrint);
 
         resolveIntent(getIntent());
+        copies = Math.max(1, getIntent().getIntExtra("copies", copies));
         // Reload per-printer settings and clamp against cached capabilities now that printer is resolved
         String resolvedKey = printer != null ? printer.getUniqueKey() : "";
         settings = LocalPrefs.loadPrintSettings(this, resolvedKey);
@@ -561,8 +583,11 @@ public class PrintActivity extends AppCompatActivity {
                 final Bitmap rendered;
                 if (curNup == 1 || photoItems.size() == 1) {
                     Bitmap full = decodePhotoAt(targetIdx, 1800);
+                    String exifDate = settings.printDate
+                            ? PrintHelper.readExifDateLabel(this, Uri.parse(photoItems.get(targetIdx).uriString))
+                            : null;
                     rendered = PrintHelper.applyPhotoEffects(
-                            full, settings.autoCorrect, settings.sharpness, settings.printDate);
+                            full, settings.autoCorrect, settings.sharpness, settings.printDate, exifDate);
                 } else {
                     int end = Math.min(curNup, photoItems.size());
                     List<Bitmap> chunk = new ArrayList<>();
@@ -683,6 +708,17 @@ public class PrintActivity extends AppCompatActivity {
         }
     }
 
+    private void applyPdfGrayscaleFilter() {
+        if (imgPdfPreview == null) return;
+        if (settings != null && settings.grayscale) {
+            android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+            cm.setSaturation(0f);
+            imgPdfPreview.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+        } else {
+            imgPdfPreview.setColorFilter(null);
+        }
+    }
+
     private void renderPdfPreviewPage(int pageIndex) {
         executor.execute(() -> {
             try {
@@ -692,9 +728,12 @@ public class PrintActivity extends AppCompatActivity {
                     pdfPageCount = Math.max(1, renderer.getPageCount());
                     currentPdfPage = Math.max(0, Math.min(pageIndex, pdfPageCount - 1));
                     PdfRenderer.Page page = renderer.openPage(currentPdfPage);
+                    int rawW = Math.max(1, page.getWidth());
+                    int rawH = Math.max(1, page.getHeight());
+                    float sc = Math.min(2f, 2200f / Math.max(rawW, rawH));
                     Bitmap bmp = Bitmap.createBitmap(
-                            Math.max(1, page.getWidth() * 2),
-                            Math.max(1, page.getHeight() * 2),
+                            Math.max(1, Math.round(rawW * sc)),
+                            Math.max(1, Math.round(rawH * sc)),
                             Bitmap.Config.ARGB_8888);
                     bmp.eraseColor(Color.WHITE);
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
@@ -702,6 +741,11 @@ public class PrintActivity extends AppCompatActivity {
                     renderer.close();
                     pfd.close();
                     mainHandler.post(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            bmp.recycle();
+                            return;
+                        }
+                        applyPdfGrayscaleFilter();
                         imgPdfPreview.setImageBitmap(bmp);
                         if (!rangeInitialized && pdfPageCount >= 1) {
                             pageFrom = 1;
@@ -718,7 +762,7 @@ public class PrintActivity extends AppCompatActivity {
                 if (PdfPasswordHelper.isPasswordException(e)) {
                     mainHandler.post(() -> showPdfPasswordDialog(null));
                 } else {
-                    mainHandler.post(() -> txtPrintStatus.setText("Preview error: " + e.getMessage()));
+                    mainHandler.post(() -> setStatusText("Preview error: " + e.getMessage()));
                 }
             }
         });
@@ -736,7 +780,10 @@ public class PrintActivity extends AppCompatActivity {
         final EditText input = new EditText(this);
         input.setHint("Enter password");
         input.setSingleLine(true);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        final android.graphics.Typeface savedTf = input.getTypeface();
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setTypeface(savedTf);
         container.addView(input);
 
         final CheckBox showPwd = new CheckBox(this);
@@ -748,6 +795,7 @@ public class PrintActivity extends AppCompatActivity {
             } else {
                 input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             }
+            input.setTypeface(savedTf);
             if (pos >= 0) input.setSelection(Math.min(pos, input.getText().length()));
         });
         container.addView(showPwd);
@@ -763,7 +811,7 @@ public class PrintActivity extends AppCompatActivity {
                 .setCancelable(false)
                 .setNegativeButton("Cancel", this::finish);
         final android.app.Dialog[] dialogRef = new android.app.Dialog[1];
-        pwdBuilder.setPositiveButtonKeepOpen("Open", () -> {
+        final Runnable submitPwd = () -> {
             String pwd = input.getText() == null ? "" : input.getText().toString();
             if (pwd.isEmpty()) {
                 input.setError("Please enter the password");
@@ -771,7 +819,7 @@ public class PrintActivity extends AppCompatActivity {
             }
             TextView openBtn = pwdBuilder.getPositiveButtonView();
             if (openBtn != null) openBtn.setEnabled(false);
-            txtPrintStatus.setText("Unlocking PDF...");
+            setStatusText("Unlocking PDF...");
             executor.execute(() -> {
                 try {
                     File unlocked = PdfPasswordHelper.unlockToTempFile(this, fileUri, pwd);
@@ -784,23 +832,25 @@ public class PrintActivity extends AppCompatActivity {
                         if (dialogRef[0] != null && dialogRef[0].isShowing()) {
                             try { dialogRef[0].dismiss(); } catch (Exception ignored) {}
                         }
-                        txtPrintStatus.setText("PDF unlocked");
+                        activePasswordDlg = null;
+                        setStatusText("");
                         renderPdfPreviewPage(0);
                     });
                 } catch (PdfPasswordHelper.WrongPasswordException wp) {
                     mainHandler.post(() -> {
-                        if (dialogRef[0] != null && dialogRef[0].isShowing()) {
-                            try { dialogRef[0].dismiss(); } catch (Exception ignored) {}
-                        }
-                        txtPrintStatus.setText("");
-                        showPdfPasswordDialog("Incorrect password. Please try again.");
+                        if (isFinishing() || isDestroyed()) return;
+                        if (openBtn != null) openBtn.setEnabled(true);
+                        setStatusText("");
+                        input.setError("Incorrect password. Please try again.");
+                        input.selectAll();
                     });
                 } catch (Exception ex) {
                     mainHandler.post(() -> {
                         if (dialogRef[0] != null && dialogRef[0].isShowing()) {
                             try { dialogRef[0].dismiss(); } catch (Exception ignored) {}
                         }
-                        txtPrintStatus.setText("Could not unlock PDF");
+                        activePasswordDlg = null;
+                        setStatusText("Could not unlock PDF");
                         new AppDialog.Builder(this)
                                 .setTitle("Could Not Open PDF")
                                 .setMessage("Unable to unlock this PDF file. Please check the file and try again.")
@@ -810,8 +860,17 @@ public class PrintActivity extends AppCompatActivity {
                     });
                 }
             });
+        };
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                submitPwd.run();
+                return true;
+            }
+            return false;
         });
+        pwdBuilder.setPositiveButtonKeepOpen("Open", submitPwd);
         dialogRef[0] = pwdBuilder.show();
+        activePasswordDlg = dialogRef[0];
     }
 
     private String resolveActivePageRange(int totalPages) {
@@ -1779,6 +1838,10 @@ public class PrintActivity extends AppCompatActivity {
             try { activeProgressDlg.dismiss(); } catch (Exception ignored) {}
         }
         activeProgressDlg = null;
+        if (activePasswordDlg != null && activePasswordDlg.isShowing()) {
+            try { activePasswordDlg.dismiss(); } catch (Exception ignored) {}
+        }
+        activePasswordDlg = null;
         executor.shutdownNow();
         cancelExecutor.shutdownNow();
         // Keep unlocked/office temp PDF across rotation; wipe when leaving PrintActivity for real

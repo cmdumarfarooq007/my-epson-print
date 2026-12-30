@@ -541,19 +541,41 @@ public class MainActivity extends AppCompatActivity {
             reprintBtn.setTypeface(null, Typeface.BOLD);
             reprintBtn.setClickable(true);
             reprintBtn.setFocusable(true);
-            reprintBtn.setOnClickListener(v -> {
-                try {
-                    openPrintScreen(Uri.parse(h.uri), h.isPdf);
-                } catch (Exception e) {
-                    Toast.makeText(this, "Could not reopen file", Toast.LENGTH_SHORT).show();
-                }
-            });
+            reprintBtn.setOnClickListener(v -> reopenHistoryItem(h));
             row.addView(reprintBtn);
 
-            row.setOnClickListener(v -> showRecentPrintsDialog());
+            row.setOnClickListener(v -> reopenHistoryItem(h));
             layoutRecentRows.addView(row);
         }
         cardRecentPrints.setVisibility(View.VISIBLE);
+    }
+
+    private void reopenHistoryItem(LocalPrefs.PrintHistoryItem h) {
+        if (h == null || h.uri == null || h.uri.isEmpty()) return;
+        try {
+            Uri uri = Uri.parse(h.uri);
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {}
+            PrinterInfo target = currentPrinter;
+            if (h.printerName != null && !h.printerName.trim().isEmpty()) {
+                for (PrinterInfo s : LocalPrefs.loadAllPrinters(this)) {
+                    if (h.printerName.equalsIgnoreCase(s.getDisplayModel())) {
+                        target = s;
+                        break;
+                    }
+                }
+            }
+            Intent i = new Intent(this, PrintActivity.class);
+            i.setData(uri);
+            i.putExtra("isPdf", h.isPdf);
+            i.putExtra("copies", Math.max(1, h.copies));
+            if (target != null) i.putExtra("printer", target);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not reopen file", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showRecentPrintsDialog() {
@@ -566,12 +588,7 @@ public class MainActivity extends AppCompatActivity {
             labels[i] = h.title + " (" + kind + (h.copies > 1 ? (", " + h.copies + "x") : "") + ")";
         }
         me.print.ui.BoxPickerDialog.show(this, "Recent Prints", labels, -1, idx -> {
-            LocalPrefs.PrintHistoryItem chosen = history.get(idx);
-            try {
-                openPrintScreen(Uri.parse(chosen.uri), chosen.isPdf);
-            } catch (Exception e) {
-                Toast.makeText(this, "Could not reopen file", Toast.LENGTH_SHORT).show();
-            }
+            reopenHistoryItem(history.get(idx));
         });
     }
 

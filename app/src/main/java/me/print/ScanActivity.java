@@ -105,6 +105,7 @@ public class ScanActivity extends AppCompatActivity {
         printer = (PrinterInfo) getIntent().getSerializableExtra("printer");
         if (printer == null) printer = LocalPrefs.loadPrinter(this);
         scanSettings = LocalPrefs.loadScanSettings(this);
+        cleanupOldCacheExports();
 
         txtScanPrompt = findViewById(R.id.txtScanPrompt);
         txtScanStatus = findViewById(R.id.txtScanStatus);
@@ -139,6 +140,7 @@ public class ScanActivity extends AppCompatActivity {
                                             Toast.makeText(ScanActivity.this,
                                                     "Connected to " + picked.getDisplayModel(),
                                                     Toast.LENGTH_SHORT).show();
+                                            probeSelectedScanner(picked);
                                         }
                                     }
                                     @Override public void onUnavailable(String reason) {
@@ -149,10 +151,11 @@ public class ScanActivity extends AppCompatActivity {
                                 });
                     } else {
                         PrinterWifiHelper.release(this);
+                        probeSelectedScanner(picked);
                     }
                 }));
 
-        findViewById(R.id.btnScanBack).setOnClickListener(v -> finish());
+        findViewById(R.id.btnScanBack).setOnClickListener(v -> confirmExitIfUnsaved());
         findViewById(R.id.btnScanSettings).setOnClickListener(v ->
                 scanSettingsLauncher.launch(new Intent(this, ScanSettingsActivity.class)));
 
@@ -318,7 +321,66 @@ public class ScanActivity extends AppCompatActivity {
         renderPageStrip();
     }
 
+    private void cleanupOldCacheExports() {
+        executor.execute(() -> {
+            try {
+                File dir = new File(getCacheDir(), "scans");
+                if (!dir.exists()) return;
+                long cutoff = System.currentTimeMillis() - (60L * 60L * 1000L);
+                File[] files = dir.listFiles();
+                if (files == null) return;
+                for (File f : files) {
+                    if (f != null && f.isFile() && f.lastModified() < cutoff) {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                    }
+                }
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void probeSelectedScanner(PrinterInfo target) {
+        if (target == null) return;
+        executor.execute(() -> {
+            EsclClient.ScanCapabilities caps = EsclClient.getCapabilities(target);
+            if (caps.available) {
+                target.esclPort = caps.workingPort;
+                target.esclUseTls = caps.workingTls;
+                LocalPrefs.updatePrinterMetadata(this, target);
+            } else {
+                mainHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "Scanner check: " + (caps.error != null ? caps.error : "not reachable"),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        });
+    }
+
+    private void confirmExitIfUnsaved() {
+        if (!scannedPageFiles.isEmpty() || (lastScanFile != null && lastScanFile.exists())) {
+            AppDialog.confirm(this, "Discard Scan?",
+                    "Leaving now will discard your unsaved scanned pages.",
+                    "Stay", null, "Discard", this::finish);
+        } else {
+            finish();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        confirmExitIfUnsaved();
+    }
+
     private void deleteActivePage() {
+        if (scannedPageFiles.isEmpty()) return;
+        AppDialog.confirm(this, "Delete Page?",
+                "Remove page " + (activePageIdx + 1) + " from this scan?",
+                "Cancel", null, "Delete", this::deleteActivePageConfirmed);
+    }
+
+    private void deleteActivePageConfirmed() {
         if (scannedPageFiles.isEmpty()) return;
         exitCropMode();
         if (scannedPageFiles.size() == 1) {
@@ -548,10 +610,24 @@ public class ScanActivity extends AppCompatActivity {
         EsclClient.ScanOptions opts = new EsclClient.ScanOptions();
         opts.inputSource = scanSettings.sourceIdx == 1 ? "Feeder" : "Platen";
         opts.isA4 = scanSettings.sizeIdx == 0;
+        switch (scanSettings.sizeIdx) {
+            case 1: opts.regionWidthPx = 2550; opts.regionHeightPx = 3300; break; // Letter
+            case 2: opts.regionWidthPx = 2550; opts.regionHeightPx = 4200; break; // Legal
+            case 3: opts.regionWidthPx = 1748; opts.regionHeightPx = 2480; break; // A5
+            case 4: opts.regionWidthPx = 1200; opts.regionHeightPx = 1800; break; // 4x6
+            case 5: opts.regionWidthPx = -1; opts.regionHeightPx = -1; break;     // Auto / Max Area
+            default: opts.regionWidthPx = 2480; opts.regionHeightPx = 3507; break; // A4
+        }
         opts.colorMode = scanSettings.colorIdx == 1 ? "Grayscale8"
                 : (scanSettings.colorIdx == 2 ? "BlackAndWhite1" : "RGB24");
-        opts.resolutionDpi = scanSettings.dpiIdx == 1 ? 300
-                : (scanSettings.dpiIdx == 2 ? 600 : 150);
+        switch (scanSettings.dpiIdx) {
+            case 1: opts.resolutionDpi = 300; break;
+            case 2: opts.resolutionDpi = 600; break;
+            case 3: opts.resolutionDpi = 100; break;
+            case 4: opts.resolutionDpi = 200; break;
+            case 5: opts.resolutionDpi = 75; break;
+            default: opts.resolutionDpi = 150; break;
+        }
         opts.duplex = scanSettings.sourceIdx == 1 && scanSettings.duplex;
         boolean asPdf = scanSettings.formatIdx == 1;
         // Request image/jpeg so multi-page editing (rotate/crop/adjust/append/reorder) always works;
@@ -670,7 +746,7 @@ public class ScanActivity extends AppCompatActivity {
                     } else {
                         me.print.ui.FriendlyError.show(this,
                                 e.getMessage() != null ? e.getMessage() : "Scan error",
-                                "Retry", () -> startScan(append));
+                                true, "Retry", () -> startScan(append));
                     }
                 });
             }
@@ -768,14 +844,20 @@ public class ScanActivity extends AppCompatActivity {
                     String safeBase = baseName.replaceAll("[^a-zA-Z0-9._-]", "_").trim();
                     if (safeBase.isEmpty()) safeBase = "Scan_" + new SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(new Date());
                     int saved = 0;
+                    boolean wroteAll = true;
                     for (int i = 0; i < pagesSnapshot.size(); i++) {
                         String fileName = safeBase + "_page" + (i + 1) + ".jpg";
-                        writeToDownloads(pagesSnapshot.get(i), fileName, "image/jpeg");
-                        saved++;
+                        if (writeToDownloads(pagesSnapshot.get(i), fileName, "image/jpeg")) {
+                            saved++;
+                        } else {
+                            wroteAll = false;
+                            break;
+                        }
                     }
                     final int count = saved;
+                    final boolean didSave = wroteAll && saved > 0;
                     mainHandler.post(() -> {
-                        if (!isFinishing() && !isDestroyed()) {
+                        if (didSave && !isFinishing() && !isDestroyed()) {
                             Toast.makeText(this, "Saved " + count + " JPEGs to Downloads/MyEpsonPrint", Toast.LENGTH_LONG).show();
                         }
                     });
@@ -786,9 +868,9 @@ public class ScanActivity extends AppCompatActivity {
                     String ext = asPdf ? ".pdf" : ".jpg";
                     String displayName = safeBase.endsWith(ext) ? safeBase : (safeBase + ext);
                     String mime = asPdf ? "application/pdf" : "image/jpeg";
-                    writeToDownloads(export, displayName, mime);
+                    boolean didSave = writeToDownloads(export, displayName, mime);
                     mainHandler.post(() -> {
-                        if (!isFinishing() && !isDestroyed()) {
+                        if (didSave && !isFinishing() && !isDestroyed()) {
                             Toast.makeText(this, "Saved to Downloads/MyEpsonPrint/" + displayName, Toast.LENGTH_LONG).show();
                         }
                     });
@@ -803,7 +885,7 @@ public class ScanActivity extends AppCompatActivity {
         });
     }
 
-    private void writeToDownloads(File src, String displayName, String mime) throws Exception {
+    private boolean writeToDownloads(File src, String displayName, String mime) throws Exception {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ContentValues values = new ContentValues();
             values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
@@ -817,8 +899,12 @@ public class ScanActivity extends AppCompatActivity {
                 int n;
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
+            return true;
         } else {
+            mainHandler.post(() -> Toast.makeText(this,
+                    "Choose where to save your scan", Toast.LENGTH_SHORT).show());
             shareLastScan();
+            return false;
         }
     }
 

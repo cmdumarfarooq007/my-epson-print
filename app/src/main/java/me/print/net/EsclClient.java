@@ -35,6 +35,8 @@ public class EsclClient {
         public int resolutionDpi = 300;
         public String format = "image/jpeg";
         public boolean isA4 = true;
+        public int regionWidthPx = 0;  // 300-DPI reference px (optional override for Legal/A5/4x6/Auto)
+        public int regionHeightPx = 0;
         public boolean duplex = false;
     }
 
@@ -228,8 +230,10 @@ public class EsclClient {
             printer.esclUseTls = caps.workingTls;
             base = printer.getEsclBaseUrl();
         }
-        int width = opts.isA4 ? 2480 : 2550;
-        int height = opts.isA4 ? 3507 : 3300;
+        int width = opts.regionWidthPx > 0 ? opts.regionWidthPx : (opts.isA4 ? 2480 : 2550);
+        int height = opts.regionHeightPx > 0 ? opts.regionHeightPx : (opts.isA4 ? 3507 : 3300);
+        if (opts.regionWidthPx < 0 && caps.maxWidth > 0) width = caps.maxWidth;
+        if (opts.regionHeightPx < 0 && caps.maxHeight > 0) height = caps.maxHeight;
         if (caps.maxWidth > 0) width = Math.min(width, caps.maxWidth);
         if (caps.maxHeight > 0) height = Math.min(height, caps.maxHeight);
         String ver = (caps.version != null && !caps.version.isEmpty()) ? caps.version : "2.63";

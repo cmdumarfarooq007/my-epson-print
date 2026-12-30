@@ -103,4 +103,19 @@ public class PrinterCapabilitiesTest {
         assertEquals("iso_a4_210x297mm",
                 caps.findBorderlessMediaKeyword("iso_a4_210x297mm"));
     }
+
+    @Test
+    public void matchesAlternatePaperSourceAndMediaTypeKeywords() {
+        PrinterCapabilities caps = new PrinterCapabilities();
+        caps.fromPrinter = true;
+        caps.supportedMediaSources = Arrays.asList("auto-select", "tray-1", "by-pass-tray");
+        caps.supportedMediaTypes = Arrays.asList("stationery-inkjet", "photographic-semi-gloss", "stationery-coated");
+
+        assertTrue(caps.supportsPaperSourceIndex(0));
+        assertTrue(caps.supportsPaperSourceIndex(1));
+        assertTrue(caps.supportsPaperSourceIndex(2));
+        assertTrue(caps.supportsMediaTypeIndex(0));
+        assertTrue(caps.supportsMediaTypeIndex(1));
+        assertTrue(caps.supportsMediaTypeIndex(2));
+    }
 }

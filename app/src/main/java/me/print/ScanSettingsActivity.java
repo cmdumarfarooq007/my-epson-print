@@ -14,16 +14,19 @@ import me.print.net.LocalPrefs;
 
 public class ScanSettingsActivity extends AppCompatActivity {
     private static final String[] SOURCE_LABELS = new String[]{"Document Table", "ADF (Document Feeder)"};
-    private static final String[] SIZE_LABELS = new String[]{"A4", "Letter"};
+    private static final String[] SIZE_LABELS = new String[]{"A4", "Letter", "Legal", "A5", "4 x 6 in", "Auto / Max Area"};
     private static final String[] COLOR_LABELS = new String[]{"Color", "Grayscale", "Black & White"};
-    private static final String[] DPI_LABELS = new String[]{"150dpi", "300dpi", "600dpi"};
+    private static final String[] DPI_LABELS = new String[]{"150dpi", "300dpi", "600dpi", "100dpi", "200dpi", "75dpi"};
+    private static final int[] DPI_VALUES = new int[]{150, 300, 600, 100, 200, 75};
     private static final String[] FORMAT_LABELS = new String[]{"JPEG", "PDF"};
     private static final String[] DUPLEX_LABELS = new String[]{"Off (1-Sided)", "On (2-Sided)"};
 
     private LinearLayout list;
     private LocalPrefs.ScanSettings settings;
     private PrinterInfo printer;
+    private boolean hasAdf = true; // default true until probed so ADF doesn't flicker on L6460/L6390
     private boolean supportsAdfDuplex = false;
+    private me.print.net.EsclClient.ScanCapabilities probedCaps;
     private final java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 
@@ -52,11 +55,20 @@ public class ScanSettingsActivity extends AppCompatActivity {
             me.print.net.EsclClient.ScanCapabilities caps = me.print.net.EsclClient.getCapabilities(target);
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed() || target != printer) return;
+                probedCaps = caps.available ? caps : null;
+                hasAdf = !caps.available || caps.hasAdf;
                 supportsAdfDuplex = caps.available && caps.supportsAdfDuplex;
+                boolean changed = false;
+                if (caps.available && !caps.hasAdf && settings.sourceIdx == 1) {
+                    settings.sourceIdx = 0;
+                    settings.duplex = false;
+                    changed = true;
+                }
                 if (caps.available && !caps.supportsAdfDuplex && settings.duplex) {
                     settings.duplex = false;
-                    LocalPrefs.saveScanSettings(this, settings);
+                    changed = true;
                 }
+                if (changed) LocalPrefs.saveScanSettings(this, settings);
                 renderRows();
             });
         });
@@ -87,6 +99,8 @@ public class ScanSettingsActivity extends AppCompatActivity {
                 me.print.ui.PrinterPickerDialog.show(this, printer, "Scanner", false, picked -> {
                     printer = picked;
                     LocalPrefs.savePrinter(this, printer);
+                    probedCaps = null;
+                    hasAdf = true;
                     supportsAdfDuplex = false;
                     renderRows();
                     probeScannerCapabilities();
@@ -94,30 +108,82 @@ public class ScanSettingsActivity extends AppCompatActivity {
 
         addGap();
 
-        // 2. Source
-        addRow("Source", SOURCE_LABELS[settings.sourceIdx], v ->
-                pick("Source", SOURCE_LABELS, settings.sourceIdx, w -> {
-                    settings.sourceIdx = w;
-                    if (w != 1) settings.duplex = false;
-                }));
+        // 2. Source (hide ADF on flatbed-only scanners once capabilities are probed)
+        if (hasAdf) {
+            addRow("Source", SOURCE_LABELS[Math.max(0, Math.min(1, settings.sourceIdx))], v ->
+                    pick("Source", SOURCE_LABELS, settings.sourceIdx, w -> {
+                        settings.sourceIdx = w;
+                        if (w != 1) settings.duplex = false;
+                    }));
+        }
 
         // 2b. 2-Sided Scan (shown ONLY when Source == ADF and scanner advertises AdfDuplexInputCaps)
-        if (settings.sourceIdx == 1 && supportsAdfDuplex) {
+        if (hasAdf && settings.sourceIdx == 1 && supportsAdfDuplex) {
             addRow("2-Sided Scan", DUPLEX_LABELS[settings.duplex ? 1 : 0], v ->
                     pick("2-Sided Scan", DUPLEX_LABELS, settings.duplex ? 1 : 0, w -> settings.duplex = (w == 1)));
         }
 
         // 3. Scanning Size
-        addRow("Scanning Size", SIZE_LABELS[settings.sizeIdx], v ->
-                pick("Scanning Size", SIZE_LABELS, settings.sizeIdx, w -> settings.sizeIdx = w));
+        int safeSize = Math.max(0, Math.min(SIZE_LABELS.length - 1, settings.sizeIdx));
+        settings.sizeIdx = safeSize;
+        addRow("Scanning Size", SIZE_LABELS[safeSize], v ->
+                pick("Scanning Size", SIZE_LABELS, safeSize, w -> settings.sizeIdx = w));
 
-        // 4. Image type
-        addRow("Image type", COLOR_LABELS[settings.colorIdx], v ->
-                pick("Image type", COLOR_LABELS, settings.colorIdx, w -> settings.colorIdx = w));
+        // 4. Image type (filter to advertised colorModes when available)
+        int safeColor = Math.max(0, Math.min(COLOR_LABELS.length - 1, settings.colorIdx));
+        settings.colorIdx = safeColor;
+        if (probedCaps != null && !probedCaps.colorModes.isEmpty()) {
+            java.util.List<String> shown = new java.util.ArrayList<>();
+            java.util.List<Integer> origIdx = new java.util.ArrayList<>();
+            String[] keys = new String[]{"RGB24", "Grayscale8", "BlackAndWhite1"};
+            int sel = 0;
+            for (int i = 0; i < COLOR_LABELS.length; i++) {
+                boolean ok = false;
+                for (String cm : probedCaps.colorModes) {
+                    if (cm != null && cm.equalsIgnoreCase(keys[i])) { ok = true; break; }
+                }
+                if (ok) {
+                    if (i == safeColor) sel = shown.size();
+                    shown.add(COLOR_LABELS[i]);
+                    origIdx.add(i);
+                }
+            }
+            if (shown.size() > 1) {
+                final int fSel = sel;
+                addRow("Image type", COLOR_LABELS[safeColor], v ->
+                        pick("Image type", shown.toArray(new String[0]), fSel, w -> settings.colorIdx = origIdx.get(w)));
+            }
+        } else {
+            addRow("Image type", COLOR_LABELS[safeColor], v ->
+                    pick("Image type", COLOR_LABELS, safeColor, w -> settings.colorIdx = w));
+        }
 
-        // 5. Resolution
-        addRow("Resolution", DPI_LABELS[settings.dpiIdx], v ->
-                pick("Resolution", DPI_LABELS, settings.dpiIdx, w -> settings.dpiIdx = w));
+        // 5. Resolution (filter to advertised discreteResolutions when available)
+        int safeDpi = Math.max(0, Math.min(DPI_LABELS.length - 1, settings.dpiIdx));
+        settings.dpiIdx = safeDpi;
+        if (probedCaps != null && !probedCaps.discreteResolutions.isEmpty()) {
+            java.util.List<String> shown = new java.util.ArrayList<>();
+            java.util.List<Integer> origIdx = new java.util.ArrayList<>();
+            int sel = 0;
+            for (int i = 0; i < DPI_LABELS.length; i++) {
+                if (probedCaps.discreteResolutions.contains(DPI_VALUES[i])) {
+                    if (i == safeDpi) sel = shown.size();
+                    shown.add(DPI_LABELS[i]);
+                    origIdx.add(i);
+                }
+            }
+            if (!shown.isEmpty()) {
+                final int fSel = sel;
+                addRow("Resolution", DPI_LABELS[safeDpi], v ->
+                        pick("Resolution", shown.toArray(new String[0]), fSel, w -> settings.dpiIdx = origIdx.get(w)));
+            } else {
+                addRow("Resolution", DPI_LABELS[safeDpi], v ->
+                        pick("Resolution", DPI_LABELS, safeDpi, w -> settings.dpiIdx = w));
+            }
+        } else {
+            addRow("Resolution", DPI_LABELS[safeDpi], v ->
+                    pick("Resolution", DPI_LABELS, safeDpi, w -> settings.dpiIdx = w));
+        }
 
         addGap();
 
