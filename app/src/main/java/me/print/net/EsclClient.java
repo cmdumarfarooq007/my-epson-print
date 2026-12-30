@@ -149,10 +149,12 @@ public class EsclClient {
                         caps.workingTls = res.finalTls;
                         printer.esclPath = path;
                         parseCapabilities(res.body, caps);
+                        AppLog.log("eSCL", "Caps OK at " + url + " (v" + caps.version + ", adf=" + caps.hasAdf + ", duplex=" + caps.supportsAdfDuplex + ")");
                         return caps;
                     }
                 } catch (Exception e) {
                     lastErr = e.getMessage();
+                    AppLog.log("eSCL", "Probe failed " + url + ": " + lastErr);
                 }
             }
         }
@@ -271,6 +273,8 @@ public class EsclClient {
             if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
             code = pr.code;
             location = pr.location;
+            AppLog.log("eSCL", "POST /ScanJobs attempt=" + (attempt + 1) + " src=" + opts.inputSource
+                    + " " + bestColor + " " + bestDpi + "dpi " + bestFormat + " -> HTTP " + code);
             if (code == 201 || code == 200 || code == 426) break;
             // Advance to simpler payload on 409 (conflict), 400/415/422 (bad/unsupported XML), or 500
             if (code != 409 && code != 400 && code != 415 && code != 422 && code != 500) break;
@@ -343,6 +347,7 @@ public class EsclClient {
             return pages;
         } finally {
             // CRITICAL: Always DELETE the scan job so Epson releases the scanner lock immediately!
+            AppLog.log("eSCL", "Scan finished pages=" + pages.size() + " — sending DELETE cleanup");
             deleteScanJob(jobUrl, printer.getUniqueKey());
         }
     }
@@ -468,7 +473,8 @@ public class EsclClient {
             del.setConnectTimeout(3000);
             del.setReadTimeout(3000);
             del.setRequestProperty("Connection", "close");
-            del.getResponseCode();
+            int dCode = del.getResponseCode();
+            AppLog.log("eSCL", "DELETE " + jobUrl + " -> HTTP " + dCode);
         } catch (Exception ignored) {
         } finally {
             if (del != null) { try { del.disconnect(); } catch (Exception ignored) {} }

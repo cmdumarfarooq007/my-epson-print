@@ -337,11 +337,22 @@ public class StatusActivity extends AppCompatActivity {
         final PrinterInfo target = printer;
         executor.execute(() -> {
             StringBuilder sb = new StringBuilder();
+            sb.append("=== App & Device ===\n");
+            sb.append("App: MyPrint v").append(BuildConfig.VERSION_NAME)
+                    .append(" (code ").append(BuildConfig.VERSION_CODE).append(")\n");
+            sb.append("Android: ").append(android.os.Build.VERSION.RELEASE)
+                    .append(" (SDK ").append(android.os.Build.VERSION.SDK_INT).append(")\n");
+            sb.append("Device: ").append(android.os.Build.MANUFACTURER)
+                    .append(" ").append(android.os.Build.MODEL).append("\n\n");
+
+            sb.append("=== Network & Permissions ===\n");
+            sb.append(PrinterWifiHelper.getNetworkSummary(this)).append("\n\n");
+
+            sb.append("=== Printer Connection ===\n");
             sb.append("Printer: ").append(target.getDisplayModel()).append("\n");
             sb.append("Host: ").append(target.host).append("\n");
             sb.append("SSID: ").append(target.wifiSsid == null || target.wifiSsid.isEmpty() ? "(none)" : target.wifiSsid).append("\n");
             sb.append("Key: ").append(target.getUniqueKey()).append("\n");
-            sb.append(PrinterWifiHelper.getNetworkSummary(this)).append("\n");
 
             String pin = LanHttp.getPinnedFingerprint(this, target.getUniqueKey());
             sb.append("TLS Pin: ").append(pin == null ? "(not pinned yet)" : (pin.substring(0, Math.min(16, pin.length())) + "...")).append("\n");
@@ -357,14 +368,33 @@ public class StatusActivity extends AppCompatActivity {
                 } catch (Exception ignored) {}
             }
             if (!any) sb.append("(none reachable)");
-            sb.append("\n\n--- IPP ---\n");
+
+            sb.append("\n\n=== IPP Attributes & Capabilities ===\n");
             sb.append("IPP URL: ").append(target.getIppHttpUrl()).append("\n");
             PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(target);
             sb.append("OK: ").append(st.ok).append(" | State: ").append(st.stateText).append(" (").append(st.stateCode).append(")\n");
             if (st.errorMessage != null) sb.append("Error: ").append(st.errorMessage).append("\n");
+            sb.append("Reasons: ").append(st.stateReasons).append("\n");
             sb.append("Formats: ").append(st.supportedFormats).append("\n");
             sb.append("Sides: ").append(st.supportedSides).append("\n");
-            sb.append("Reasons: ").append(st.stateReasons).append("\n");
+            if (st.capabilities != null) {
+                me.print.model.PrinterCapabilities c = st.capabilities;
+                sb.append("Color supported: ").append(c.supportsColor)
+                        .append(" | ColorModes: ").append(c.supportedColorModes).append("\n");
+                sb.append("Borderless: ").append(c.supportsBorderless)
+                        .append(" | PWG SheetBack: ").append(c.pwgSheetBack.isEmpty() ? "(none)" : c.pwgSheetBack).append("\n");
+                sb.append("Media (").append(c.supportedMedia.size()).append("): ").append(c.supportedMedia).append("\n");
+                sb.append("MediaTypes: ").append(c.supportedMediaTypes).append("\n");
+                sb.append("MediaSources: ").append(c.supportedMediaSources).append("\n");
+                sb.append("Qualities: ").append(c.supportedQualities).append("\n");
+                StringBuilder opsHex = new StringBuilder("[");
+                for (int i = 0; i < c.supportedOperations.size(); i++) {
+                    if (i > 0) opsHex.append(", ");
+                    opsHex.append("0x").append(String.format(java.util.Locale.US, "%04X", c.supportedOperations.get(i)));
+                }
+                opsHex.append("]");
+                sb.append("Operations: ").append(opsHex).append("\n");
+            }
             sb.append("Markers:\n");
             if (st.inkLevels.isEmpty()) {
                 sb.append("  (none)\n");
@@ -377,26 +407,54 @@ public class StatusActivity extends AppCompatActivity {
                             .append("\n");
                 }
             }
+            LocalPrefs.PrintSettings curSet = LocalPrefs.loadPrintSettings(this, target.getUniqueKey());
+            sb.append("Cached PrintSettings: media=").append(curSet.mediaKeyword.isEmpty() ? "(default)" : curSet.mediaKeyword)
+                    .append(" duplexIdx=").append(curSet.duplexIdx)
+                    .append(" grayscale=").append(curSet.grayscale)
+                    .append(" qualityIdx=").append(curSet.qualityIdx)
+                    .append(" borderless=").append(curSet.borderless).append("\n");
 
-            sb.append("\n--- eSCL (Scan) ---\n");
+            sb.append("\n=== eSCL (Scan) ===\n");
             sb.append(me.print.net.EsclClient.getDiagnostics(target));
+
+            sb.append("\n=== Recent Events (").append(me.print.net.AppLog.size()).append("/")
+                    .append(me.print.net.AppLog.MAX_ENTRIES).append(") ===\n");
+            sb.append(me.print.net.AppLog.dump());
 
             final String report = sb.toString();
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed() || target != printer) return;
-                AppDialog.confirm(
-                        this,
-                        "Connection Diagnostics",
-                        report,
-                        "Close",
-                        "Copy Report",
-                        () -> {
+                float d = getResources().getDisplayMetrics().density;
+                TextView tv = new TextView(this);
+                tv.setText(report);
+                tv.setTextSize(11f);
+                tv.setTypeface(Typeface.MONOSPACE);
+                tv.setTextColor(Color.parseColor("#111827"));
+                tv.setTextIsSelectable(true);
+                tv.setPadding((int) (14 * d), (int) (8 * d), (int) (14 * d), (int) (8 * d));
+
+                new AppDialog.Builder(this)
+                        .setTitle("Connection Diagnostics")
+                        .setView(tv)
+                        .setNeutralButton("Clear Log", () -> {
+                            me.print.net.AppLog.clear();
+                            Toast.makeText(this, "Event log cleared", Toast.LENGTH_SHORT).show();
+                        })
+                        .setNegativeButton("Share", () -> {
+                            Intent share = new Intent(Intent.ACTION_SEND);
+                            share.setType("text/plain");
+                            share.putExtra(Intent.EXTRA_SUBJECT, "MyPrint Diagnostics — " + target.getDisplayModel());
+                            share.putExtra(Intent.EXTRA_TEXT, report);
+                            startActivity(Intent.createChooser(share, "Share Diagnostics Report"));
+                        })
+                        .setPositiveButton("Copy", () -> {
                             android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                             if (cm != null) {
                                 cm.setPrimaryClip(android.content.ClipData.newPlainText("Printer Diagnostics", report));
                                 Toast.makeText(this, "Diagnostics copied!", Toast.LENGTH_SHORT).show();
                             }
-                        });
+                        })
+                        .show();
             });
         });
     }

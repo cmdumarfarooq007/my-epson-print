@@ -412,6 +412,8 @@ public final class PrinterPickerDialog {
         dialog.show();
 
         // Initial scan strictly matching current mode (Router Wi-Fi vs Wi-Fi Direct)
+        me.print.net.AppLog.log("DISCOVERY", "Opened picker mode=" + (onRouterWifi[0] ? "Router" : "Wi-Fi Direct")
+                + " locPerm=" + hasLocPerm + " locOn=" + locEnabled);
         rebuildRows.run();
         if (!onRouterWifi[0]) {
             mergeDirectSsids.run();

@@ -429,6 +429,7 @@ public class PrinterWifiHelper {
                 try {
                     cm.bindProcessToNetwork(null);
                 } catch (Exception ignored) {}
+                AppLog.log("WIFI", "Direct connect unavailable for " + ssid);
                 main.post(() -> cb.onUnavailable("Could not connect to Wi-Fi '" + ssid + "'"));
             }
         };
@@ -437,11 +438,13 @@ public class PrinterWifiHelper {
             activeCallback = myCallback;
         }
         try {
+            AppLog.log("WIFI", "Requesting Wi-Fi Direct bind: " + ssid);
             cm.requestNetwork(request, myCallback);
         } catch (Exception e) {
             synchronized (CB_LOCK) {
                 if (activeCallback == myCallback) activeCallback = null;
             }
+            AppLog.log("WIFI", "requestNetwork error: " + e.getMessage());
             main.post(() -> cb.onUnavailable(e.getMessage()));
         }
     }
@@ -450,9 +453,20 @@ public class PrinterWifiHelper {
         try {
             ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
                     .getSystemService(Context.CONNECTIVITY_SERVICE);
+            boolean wifiEnabled = isWifiEnabled(ctx);
             boolean wifiOn = isWifiConnected(ctx);
+            boolean onRouter = isOnRouterWifi(ctx);
+            String ssid = getConnectedSsid(ctx);
+            boolean locPerm = hasLocationPermission(ctx);
+            boolean locOn = isLocationEnabled(ctx);
             boolean bound = cm != null && cm.getBoundNetworkForProcess() != null;
-            return "Wi-Fi connected: " + wifiOn + " | Bound to printer net: " + bound;
+            java.util.List<String> direct = getVisibleEpsonDirectSsids(ctx, false);
+            return "Wi-Fi enabled: " + wifiEnabled + " | Connected: " + wifiOn
+                    + " | Mode: " + (onRouter ? "Router" : (wifiOn ? "Wi-Fi Direct" : "Disconnected")) + "\n"
+                    + "SSID: " + (ssid.isEmpty() ? "(hidden/none)" : ssid)
+                    + " | Bound to printer net: " + bound + "\n"
+                    + "Location perm: " + locPerm + " | Device GPS/Location: " + locOn + "\n"
+                    + "Visible DIRECT-*-EPSON*: " + (direct.isEmpty() ? "(none)" : direct);
         } catch (Exception e) {
             return "Network summary error: " + e.getMessage();
         }

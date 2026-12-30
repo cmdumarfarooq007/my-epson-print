@@ -183,6 +183,7 @@ public class IppClient {
             caps.supportedQualities = parsed.getInts("print-quality-supported");
             caps.supportedOperations = parsed.getInts("operations-supported");
             caps.pwgSheetBack = parsed.firstString("pwg-raster-document-sheet-back", "");
+            caps.supportedColorModes = parsed.getStrings("print-color-mode-supported");
 
             if (!status.supportedSides.isEmpty()) {
                 caps.supportsDuplexLongEdge = me.print.model.PrinterCapabilities.containsIgnoreCase(
@@ -355,6 +356,9 @@ public class IppClient {
             result.jobId = parsed.firstInt("job-id", -1);
             result.jobUri = parsed.firstString("job-uri", "");
             String msg = parsed.firstString("status-message", "");
+            AppLog.log("IPP", "Print-Job(file) " + opts.documentFormat + " " + printer.getIppHttpUrl()
+                    + " -> 0x" + Integer.toHexString(parsed.statusCode)
+                    + " jobId=" + result.jobId + (msg.isEmpty() ? "" : " msg=" + msg));
 
             if (onJobAccepted != null && (result.jobId > 0 || (result.jobUri != null && !result.jobUri.isEmpty()))) {
                 onJobAccepted.onJobAccepted(result.jobId, result.jobUri);
@@ -461,6 +465,7 @@ public class IppClient {
 
             int code = conn.getResponseCode();
             if (allowUpgrade && code == 426 && urlStr.startsWith("http://")) {
+                AppLog.log("IPP", "HTTP 426 upgrade -> HTTPS for " + urlStr);
                 if (activeConn != null) activeConn.compareAndSet(conn, null);
                 conn.disconnect();
                 conn = null;
@@ -581,6 +586,9 @@ public class IppClient {
             result.jobId = parsed.firstInt("job-id", -1);
             result.jobUri = parsed.firstString("job-uri", "");
             String msg = parsed.firstString("status-message", "");
+            AppLog.log("IPP", "Print-Job " + opts.documentFormat + " " + printer.getIppHttpUrl()
+                    + " -> 0x" + Integer.toHexString(parsed.statusCode)
+                    + " jobId=" + result.jobId + (msg.isEmpty() ? "" : " msg=" + msg));
 
             if (onJobAccepted != null && (result.jobId > 0 || (result.jobUri != null && !result.jobUri.isEmpty()))) {
                 onJobAccepted.onJobAccepted(result.jobId, result.jobUri);
@@ -696,6 +704,9 @@ public class IppClient {
             result.jobId = parsed.firstInt("job-id", -1);
             result.jobUri = parsed.firstString("job-uri", "");
             String msg = parsed.firstString("status-message", "");
+            AppLog.log("IPP", "Create-Job " + printer.getIppHttpUrl()
+                    + " -> 0x" + Integer.toHexString(parsed.statusCode)
+                    + " jobId=" + result.jobId);
             result.message = result.ok
                     ? (msg.isEmpty() ? "Job created" : msg)
                     : friendlyIppError(parsed.statusCode, msg);
@@ -884,6 +895,9 @@ public class IppClient {
             res.ippStatus = parsed.statusCode;
             res.accepted = parsed.statusCode < 0x0400;
             res.message = parsed.firstString("status-message", "");
+            AppLog.log("IPP", "Cancel-Job jobId=" + jobId
+                    + " -> 0x" + Integer.toHexString(parsed.statusCode)
+                    + " accepted=" + res.accepted);
             return res;
         } catch (Exception e) {
             res.accepted = false;
@@ -953,6 +967,7 @@ public class IppClient {
 
             int code = conn.getResponseCode();
             if (allowUpgrade && code == 426 && urlStr.startsWith("http://")) {
+                AppLog.log("IPP", "HTTP 426 upgrade -> HTTPS for " + urlStr);
                 if (activeConn != null) activeConn.compareAndSet(conn, null);
                 conn.disconnect();
                 conn = null;

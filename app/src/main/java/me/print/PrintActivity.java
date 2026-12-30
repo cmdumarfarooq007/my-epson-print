@@ -1403,6 +1403,9 @@ public class PrintActivity extends AppCompatActivity {
         opts.mediaType = MEDIA_TYPE_IPP[settings.mediaTypeIdx];
         opts.mediaSource = PAPER_SOURCE_IPP[settings.paperSourceIdx];
         opts.borderless = settings.borderless;
+        me.print.net.AppLog.log("PRINT", "Start " + (isPdf ? "PDF" : "Photo(" + photoItems.size() + ")")
+                + " media=" + opts.media + " sides=" + opts.sides
+                + " color=" + opts.colorMode + " bl=" + opts.borderless + " copies=" + opts.copies);
 
         executor.execute(() -> {
             try {
@@ -1826,18 +1829,23 @@ public class PrintActivity extends AppCompatActivity {
                         String msg = (cancelConfirmed.get() || noJobCreated)
                                 ? "Print job canceled"
                                 : "Could not cancel — printer may finish the current page. Press Stop on printer.";
+                        me.print.net.AppLog.log("PRINT", "Cancel outcome: " + msg);
                         setStatusText(msg);
                         Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                     } else if (finalRes.ok && finalCompleted) {
+                        me.print.net.AppLog.log("PRINT", "Completed jobId=" + activeJobId[0]);
                         setStatusText("100% · ✓ Print complete!");
                         Toast.makeText(this, "Print complete!", Toast.LENGTH_SHORT).show();
                     } else if (finalRes.ok && finalUnknown) {
+                        me.print.net.AppLog.log("PRINT", "Submitted (state unknown) jobId=" + activeJobId[0]);
                         setStatusText("Job sent (completion not confirmed by printer)");
                         Toast.makeText(this, "Job sent — check printer display", Toast.LENGTH_LONG).show();
                     } else if (finalRes.ok) {
+                        me.print.net.AppLog.log("PRINT", "Submitted (still printing) jobId=" + activeJobId[0]);
                         setStatusText("Job submitted — still printing on device");
                         Toast.makeText(this, "Job still processing on printer", Toast.LENGTH_LONG).show();
                     } else {
+                        me.print.net.AppLog.log("PRINT", "Failed: " + finalRes.message);
                         setStatusText("✗ " + finalRes.message);
                         showPrinterErrorDialog(finalRes);
                     }

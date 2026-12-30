@@ -24,6 +24,7 @@ public class PrinterCapabilities implements Serializable {
     public List<Integer> supportedQualities = new ArrayList<>();
     public List<String> supportedFormats = new ArrayList<>();
     public List<Integer> supportedOperations = new ArrayList<>();
+    public List<String> supportedColorModes = new ArrayList<>();
     public String pwgSheetBack = "";
 
     public String findBorderlessMediaKeyword(String baseKeyword) {

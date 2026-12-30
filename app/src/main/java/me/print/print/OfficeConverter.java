@@ -82,6 +82,7 @@ public final class OfficeConverter {
         }
         String uriStr = uri.toString();
         if (isLegacyBinaryOffice(resolvedMime, uriStr)) {
+            me.print.net.AppLog.log("OFFICE", "Rejected legacy binary format mime=" + resolvedMime);
             throw new UnsupportedOfficeException(
                     "Legacy binary Office format (.doc/.xls/.ppt) isn't supported directly. Open it in another app to print.");
         }
@@ -105,15 +106,18 @@ public final class OfficeConverter {
         } catch (UnsupportedOfficeException uoe) {
             throw uoe;
         } catch (Exception e) {
+            me.print.net.AppLog.log("OFFICE", "Read failed mime=" + resolvedMime + ": " + e.getMessage());
             throw new UnsupportedOfficeException(
                     "Could not read this Office file. Try opening it in another app to print.");
         }
 
         List<TextBlock> blocks = extractBlocks(entries);
         if (blocks.isEmpty()) {
+            me.print.net.AppLog.log("OFFICE", "No text blocks extracted mime=" + resolvedMime);
             throw new UnsupportedOfficeException(
                     "This Office document has no printable text layout we can convert locally.");
         }
+        me.print.net.AppLog.log("OFFICE", "Converted mime=" + resolvedMime + " blocks=" + blocks.size());
         return renderBlocksToPdf(ctx, blocks);
     }
 
