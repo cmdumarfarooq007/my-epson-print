@@ -153,7 +153,7 @@ public final class OfficeConverter {
         List<TextBlock> out = new ArrayList<>();
         if (xml == null || xml.isEmpty()) return out;
         Pattern pPat = Pattern.compile("<w:p\\b[^>]*?(?<!/)>.*?</w:p>", Pattern.DOTALL);
-        Pattern tokenPat = Pattern.compile("<w:t[^>]*>(.*?)</w:t>|<w:br\\b[^>]*/>|<w:tab\\b[^>]*/>", Pattern.DOTALL);
+        Pattern tokenPat = Pattern.compile("<w:t(?:\\s[^>]*)?>(.*?)</w:t>|<w:br\\b[^>]*/>|<w:tab\\b[^>]*/>", Pattern.DOTALL);
         Matcher pm = pPat.matcher(xml);
         while (pm.find()) {
             String pXml = pm.group();
