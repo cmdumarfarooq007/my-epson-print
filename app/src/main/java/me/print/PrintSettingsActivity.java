@@ -580,6 +580,11 @@ public class PrintSettingsActivity extends AppCompatActivity {
                 renderRows();
             });
         }
+        // Remove trailing divider so the bottom edge of the rounded card stays clean
+        int count = list.getChildCount();
+        if (count > 0 && "divider".equals(list.getChildAt(count - 1).getTag())) {
+            list.removeViewAt(count - 1);
+        }
     }
 
     private void addFilteredRow(String title, String[] allLabels, boolean[] allowed,
@@ -684,12 +689,16 @@ public class PrintSettingsActivity extends AppCompatActivity {
         float d = getResources().getDisplayMetrics().density;
         TextView btn = new TextView(this);
         btn.setText(symbol);
-        btn.setTextSize(20f);
-        btn.setTextColor(Color.parseColor("#333333"));
-        btn.setBackgroundColor(Color.parseColor("#D6D6D6"));
+        btn.setTextSize(19f);
+        btn.setTypeface(null, Typeface.BOLD);
+        btn.setTextColor(Color.parseColor("#002B80"));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#F1F5F9"));
+        bg.setCornerRadius(8f * d);
+        btn.setBackground(bg);
         btn.setGravity(Gravity.CENTER);
-        btn.setWidth((int) (46 * d));
-        btn.setHeight((int) (36 * d));
+        btn.setWidth((int) (40 * d));
+        btn.setHeight((int) (34 * d));
         btn.setClickable(true);
         btn.setFocusable(true);
         return btn;
@@ -728,9 +737,13 @@ public class PrintSettingsActivity extends AppCompatActivity {
     private void addDivider() {
         float d = getResources().getDisplayMetrics().density;
         View line = new View(this);
-        line.setBackgroundColor(Color.parseColor("#E0E0E0"));
-        list.addView(line, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, (int) Math.max(1f, d)));
+        line.setTag("divider");
+        line.setBackgroundColor(Color.parseColor("#E5EAF2"));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) Math.max(1f, d));
+        lp.leftMargin = (int) (16 * d);
+        lp.rightMargin = (int) (16 * d);
+        list.addView(line, lp);
     }
 
     @Override
