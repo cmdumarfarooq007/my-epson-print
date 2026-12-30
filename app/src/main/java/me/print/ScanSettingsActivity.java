@@ -39,6 +39,8 @@ public class ScanSettingsActivity extends AppCompatActivity {
 
         findViewById(R.id.btnScanSettingsBack).setOnClickListener(v -> finishWithSave());
         findViewById(R.id.btnScanSettingsDone).setOnClickListener(v -> finishWithSave());
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnScanSettingsBack), "Back");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnScanSettingsDone), "Save scan settings & return");
         renderRows();
         probeScannerCapabilities();
     }

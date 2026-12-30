@@ -57,6 +57,12 @@ public class StatusActivity extends AppCompatActivity {
         findViewById(R.id.btnWebConfig).setOnClickListener(v -> openHardwareMaintenance());
         findViewById(R.id.btnDiagnostics).setOnClickListener(v -> runDiagnostics());
 
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnStatusBack), "Back");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnRefreshStatus), "Refresh ink & printer status");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnWebConfig), "Open printer web page");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnNozzleCheck), "Print CMYK test page / check maintenance");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnDiagnostics), "Run connection diagnostics");
+
         if (printer != null) {
             txtStatusModel.setText(printer.getDisplayModel());
             loadStatus();

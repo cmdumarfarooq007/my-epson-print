@@ -128,6 +128,11 @@ public class PrintSettingsActivity extends AppCompatActivity {
             startLiveDiscovery();
         });
 
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnSettingsBack), "Back");
+        me.print.ui.UiTooltips.set(btnRefresh, "Refresh live printers & status");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnSettingsEnterIp), "Add printer by IP address");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnSettingsDone), "Save settings & return");
+
         discovery = new PrinterDiscovery(this);
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         renderPrinterCards();
@@ -485,6 +490,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
         copiesRow.addView(cLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView btnMinus = makeStepButton("−");
+        me.print.ui.UiTooltips.set(btnMinus, "Decrease copies");
         TextView txtVal = new TextView(this);
         txtVal.setText(String.valueOf(copies));
         txtVal.setTextColor(Color.BLACK);
@@ -492,6 +498,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
         txtVal.setGravity(Gravity.CENTER);
         txtVal.setMinWidth((int) (40 * d));
         TextView btnPlus = makeStepButton("+");
+        me.print.ui.UiTooltips.set(btnPlus, "Increase copies");
 
         btnMinus.setOnClickListener(v -> {
             if (copies > 1) copies--;

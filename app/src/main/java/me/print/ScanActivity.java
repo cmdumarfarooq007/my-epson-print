@@ -165,6 +165,21 @@ public class ScanActivity extends AppCompatActivity {
         findViewById(R.id.btnScanPageLeft).setOnClickListener(v -> moveActivePage(-1));
         findViewById(R.id.btnScanPageRight).setOnClickListener(v -> moveActivePage(1));
         findViewById(R.id.btnScanPageDelete).setOnClickListener(v -> deleteActivePage());
+
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnScanBack), "Back");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnScanSettings), "Scan settings & scanner selection");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnCropCancel), "Cancel crop");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnCropApply), "Apply crop");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnScanPageLeft), "Move page left");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnScanPageRight), "Move page right");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnScanPageDelete), "Delete this scanned page");
+        me.print.ui.UiTooltips.set(btnSaveScan, "Save scan (PDF or JPEG)");
+        me.print.ui.UiTooltips.set(btnShareScan, "Share scan");
+        me.print.ui.UiTooltips.set(btnPrintScan, "Print this scan");
+        me.print.ui.UiTooltips.set(btnRotateScan, "Rotate page 90°");
+        me.print.ui.UiTooltips.set(btnCropScan, "Crop scanned page");
+        me.print.ui.UiTooltips.set(btnAdjustScan, "Adjust brightness, contrast & enhance");
+        me.print.ui.UiTooltips.set(btnStartScan, "Start scanning");
     }
 
     private void updateScanPrinterBadge() {

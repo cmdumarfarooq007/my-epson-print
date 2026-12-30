@@ -210,6 +210,18 @@ public class PrintActivity extends AppCompatActivity {
 
         btnPrint.setOnClickListener(v -> executePrint());
 
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnBack), "Back");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnPrintSettings), "Print settings & printer selection");
+        me.print.ui.UiTooltips.set(btnPrevPage, "Previous page");
+        me.print.ui.UiTooltips.set(btnNextPage, "Next page");
+        me.print.ui.UiTooltips.set(btnPhotoLeft, "Move photo left");
+        me.print.ui.UiTooltips.set(btnPhotoRight, "Move photo right");
+        me.print.ui.UiTooltips.set(btnPhotoCopies, "Copies for this photo");
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnAddPhoto), "Add more photos");
+        me.print.ui.UiTooltips.set(btnClear, "Clear current selection");
+        me.print.ui.UiTooltips.set(btnRotatePhoto, "Rotate photo 90°");
+        me.print.ui.UiTooltips.set(btnPrint, "Send job to selected printer");
+
         if (isPdf) {
             printCanvas.setVisibility(View.GONE);
             imgPdfPreview.setVisibility(View.VISIBLE);

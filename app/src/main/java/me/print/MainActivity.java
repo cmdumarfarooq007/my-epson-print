@@ -102,6 +102,11 @@ public class MainActivity extends AppCompatActivity {
         currentPrinter = LocalPrefs.loadPrinter(this);
 
         txtWifiModeBadge.setOnClickListener(v -> showDiscoveryDialog());
+        me.print.ui.UiTooltips.set(txtWifiModeBadge, "Switch or search printers (Router / Wi-Fi Direct)");
+        me.print.ui.UiTooltips.set(findViewById(R.id.cardPrintPhoto), "Print photos (JPEG & PNG)");
+        me.print.ui.UiTooltips.set(findViewById(R.id.cardPrintPdf), "Print PDF, Word, Excel or PowerPoint");
+        me.print.ui.UiTooltips.set(findViewById(R.id.cardScan), "Scan document from flatbed or ADF");
+        me.print.ui.UiTooltips.set(findViewById(R.id.cardStatus), "Check ink levels, maintenance box & diagnostics");
 
         findViewById(R.id.cardPrintPhoto).setOnClickListener(v ->
                 photoPicker.launch(new String[]{"image/*"}));

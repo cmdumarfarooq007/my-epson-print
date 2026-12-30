@@ -350,7 +350,15 @@ public final class PrinterPickerDialog {
             }
         });
 
-        dialogView.findViewById(R.id.btnDlgEnterIp).setOnClickListener(v -> {
+        View btnEnterIp = dialogView.findViewById(R.id.btnDlgEnterIp);
+        View btnManage = dialogView.findViewById(R.id.btnDlgManage);
+        View btnClose = dialogView.findViewById(R.id.btnDlgClose);
+        UiTooltips.set(btnRefresh, "Refresh printer search");
+        UiTooltips.set(btnEnterIp, "Add printer manually by IP");
+        UiTooltips.set(btnManage, "Manage saved printers & filter");
+        UiTooltips.set(btnClose, "Close");
+
+        btnEnterIp.setOnClickListener(v -> {
             dialog.dismiss();
             if (useCustomActions && callbacks != null) {
                 callbacks.onEnterIp();
@@ -359,7 +367,7 @@ public final class PrinterPickerDialog {
             }
         });
 
-        dialogView.findViewById(R.id.btnDlgManage).setOnClickListener(v -> {
+        btnManage.setOnClickListener(v -> {
             dialog.dismiss();
             if (useCustomActions && callbacks != null) {
                 callbacks.onManageSaved();
@@ -368,7 +376,7 @@ public final class PrinterPickerDialog {
             }
         });
 
-        dialogView.findViewById(R.id.btnDlgClose).setOnClickListener(v -> dialog.dismiss());
+        btnClose.setOnClickListener(v -> dialog.dismiss());
 
         Window window = dialog.getWindow();
         if (window != null) {
