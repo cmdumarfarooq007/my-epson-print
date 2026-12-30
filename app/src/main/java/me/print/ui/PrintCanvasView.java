@@ -83,7 +83,6 @@ public class PrintCanvasView extends View {
     public void setBitmap(Bitmap bmp, boolean resetPlacement) {
         this.bitmap = bmp;
         if (resetPlacement || !initialized) {
-            isLandscapePage = (bmp != null && bmp.getWidth() > bmp.getHeight());
             if (borderless) {
                 fillPage();
                 initialized = true;
@@ -185,6 +184,9 @@ public class PrintCanvasView extends View {
                 ? new int[]{customWidthPts, customHeightPts}
                 : PrintHelper.getPageSizePts(paper);
         if (isLandscapePage && sz[0] < sz[1]) {
+            return new int[]{sz[1], sz[0]};
+        }
+        if (!isLandscapePage && sz[0] > sz[1]) {
             return new int[]{sz[1], sz[0]};
         }
         return sz;

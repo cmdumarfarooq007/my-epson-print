@@ -164,7 +164,86 @@ public class MainActivity extends AppCompatActivity {
 
         renderRecentPrintsCard();
         renderPrinterHeader();
-        requestLocationIfNeededForWifiDirect();
+        if (!handleIncomingIntent(getIntent())) {
+            requestLocationIfNeededForWifiDirect();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
+    }
+
+    /**
+     * Opens incoming VIEW / SEND / SEND_MULTIPLE files inside the single MyPrint task
+     * by forwarding them to PrintActivity and clearing the consumed intent so rotation
+     * does not re-open the same file.
+     */
+    private boolean handleIncomingIntent(Intent intent) {
+        if (intent == null) return false;
+        String action = intent.getAction();
+        if (!Intent.ACTION_VIEW.equals(action)
+                && !Intent.ACTION_SEND.equals(action)
+                && !Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            return false;
+        }
+
+        Intent forward = new Intent(this, PrintActivity.class);
+        forward.setAction(action);
+        String mime = intent.getType();
+        if (currentPrinter != null) {
+            forward.putExtra("printer", currentPrinter);
+        }
+        forward.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+        boolean hasPayload = false;
+        if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> uris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if ((uris == null || uris.isEmpty()) && intent.getClipData() != null) {
+                uris = new ArrayList<>();
+                android.content.ClipData cd = intent.getClipData();
+                for (int i = 0; i < cd.getItemCount(); i++) {
+                    Uri u = cd.getItemAt(i).getUri();
+                    if (u != null) uris.add(u);
+                }
+            }
+            if (uris != null && !uris.isEmpty()) {
+                forward.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                if (mime != null) forward.setType(mime);
+                if (intent.getClipData() != null) forward.setClipData(intent.getClipData());
+                hasPayload = true;
+            }
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (stream == null && intent.getClipData() != null && intent.getClipData().getItemCount() > 0) {
+                stream = intent.getClipData().getItemAt(0).getUri();
+            }
+            if (stream != null) {
+                forward.putExtra(Intent.EXTRA_STREAM, stream);
+                if (mime != null) forward.setType(mime);
+                if (intent.getClipData() != null) forward.setClipData(intent.getClipData());
+                hasPayload = true;
+            }
+        } else if (Intent.ACTION_VIEW.equals(action)) {
+            Uri data = intent.getData();
+            if (data != null) {
+                forward.setDataAndType(data, mime);
+                if (intent.getClipData() != null) forward.setClipData(intent.getClipData());
+                hasPayload = true;
+            }
+        }
+
+        // Clear consumed intent action/payload so rotating MainActivity won't re-launch PrintActivity
+        intent.setAction(null);
+        intent.setData(null);
+        intent.removeExtra(Intent.EXTRA_STREAM);
+        intent.setClipData(null);
+
+        if (!hasPayload) return false;
+        startActivity(forward);
+        return true;
     }
 
     @Override

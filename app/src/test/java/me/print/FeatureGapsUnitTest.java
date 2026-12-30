@@ -130,6 +130,13 @@ public class FeatureGapsUnitTest {
         // Out-of-bounds move is a safe no-op
         assertEquals(0, PhotoItem.move(list, 0, -1));
         assertEquals(2, PhotoItem.move(list, 2, 1));
+
+        // Paper orientation defaults to portrait and toggles independently per photo
+        assertFalse(a.landscapePage);
+        assertFalse(b.landscapePage);
+        a.landscapePage = true;
+        assertTrue(a.landscapePage);
+        assertFalse(b.landscapePage);
     }
 
     @Test

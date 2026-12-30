@@ -209,19 +209,17 @@ public class PrintActivity extends AppCompatActivity {
         });
 
         btnRotatePhoto.setOnClickListener(v -> {
-            if (photoItems.isEmpty()) return;
-            saveCurrentCanvasTransform();
+            if (photoItems.isEmpty() || printCanvas == null) return;
             int idx = Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1));
-            photoItems.get(idx).rotate90();
-            if (idx < thumbCache.size() && thumbCache.get(idx) != null && !thumbCache.get(idx).isRecycled()) {
-                Bitmap tb = thumbCache.get(idx);
-                Matrix m = new Matrix();
-                m.postRotate(90);
-                Bitmap rotThumb = Bitmap.createBitmap(tb, 0, 0, tb.getWidth(), tb.getHeight(), m, true);
-                thumbCache.set(idx, rotThumb);
-                if (rotThumb != tb) tb.recycle();
+            boolean nextLandscape = !printCanvas.isLandscapePage();
+            photoItems.get(idx).landscapePage = nextLandscape;
+            printCanvas.setLandscapePage(nextLandscape);
+            if (settings.borderless) {
+                printCanvas.fillPage();
+            } else {
+                printCanvas.resetPlacement();
             }
-            refreshPhotoCanvas();
+            saveCurrentCanvasTransform();
             renderFilmstrip();
         });
 
@@ -253,7 +251,7 @@ public class PrintActivity extends AppCompatActivity {
         me.print.ui.UiTooltips.set(btnPhotoCopies, "Copies for this photo");
         me.print.ui.UiTooltips.set(findViewById(R.id.btnAddPhoto), "Add more photos");
         me.print.ui.UiTooltips.set(btnClear, "Clear current selection");
-        me.print.ui.UiTooltips.set(btnRotatePhoto, "Rotate photo 90°");
+        me.print.ui.UiTooltips.set(btnRotatePhoto, "Rotate paper (Portrait / Landscape)");
         me.print.ui.UiTooltips.set(btnPrint, "Send job to selected printer");
 
         if (isPdf) {
@@ -277,6 +275,7 @@ public class PrintActivity extends AppCompatActivity {
             ArrayList<String> savedUris = savedInstanceState.getStringArrayList("state_photo_uris");
             ArrayList<Integer> savedRots = savedInstanceState.getIntegerArrayList("state_photo_rots");
             ArrayList<Integer> savedCopies = savedInstanceState.getIntegerArrayList("state_photo_copies");
+            boolean[] savedLandscapes = savedInstanceState.getBooleanArray("state_photo_landscapes");
             if (savedUris != null && !savedUris.isEmpty()) {
                 extraPhotoUris.clear();
                 photoItems.clear();
@@ -284,7 +283,11 @@ public class PrintActivity extends AppCompatActivity {
                     extraPhotoUris.add(Uri.parse(savedUris.get(i)));
                     int rot = (savedRots != null && i < savedRots.size()) ? savedRots.get(i) : 0;
                     int cp = (savedCopies != null && i < savedCopies.size()) ? savedCopies.get(i) : 1;
-                    photoItems.add(new PhotoItem(savedUris.get(i), rot, cp));
+                    PhotoItem pi = new PhotoItem(savedUris.get(i), rot, cp);
+                    if (savedLandscapes != null && i < savedLandscapes.length) {
+                        pi.landscapePage = savedLandscapes[i];
+                    }
+                    photoItems.add(pi);
                 }
             }
             if (savedInstanceState.containsKey("state_cx")) {
@@ -454,6 +457,17 @@ public class PrintActivity extends AppCompatActivity {
                 });
     }
 
+    private static int[] pageSizeForItem(int[] baseSz, PhotoItem item) {
+        int a = baseSz[0];
+        int b = baseSz[1];
+        int shortSide = Math.min(a, b);
+        int longSide = Math.max(a, b);
+        if (item != null && item.landscapePage) {
+            return new int[]{longSide, shortSide};
+        }
+        return new int[]{shortSide, longSide};
+    }
+
     private RectF computeItemRectOnPage(PhotoItem item, int bmpW, int bmpH,
                                         int pageW, int pageH, boolean borderless) {
         if (bmpW <= 0 || bmpH <= 0) return new RectF(0, 0, pageW, pageH);
@@ -584,6 +598,7 @@ public class PrintActivity extends AppCompatActivity {
                 me.print.print.PaperSizeMapper.resolveOption(settings.mediaKeyword, settings.paper);
         printCanvas.setPaper(settings.paper);
         printCanvas.setCustomPageSizePts(pOpt.widthPts, pOpt.heightPts);
+        printCanvas.setLandscapePage(photoItems.get(targetIdx).landscapePage);
         printCanvas.setBorderless(settings.borderless);
         printCanvas.setGrayscale(settings.grayscale);
 
@@ -993,13 +1008,14 @@ public class PrintActivity extends AppCompatActivity {
             return PrintHelper.mergeImagesToPdf(sheetJpgs);
         } else if (photosPerPage == 1 && photoItems.size() > 1) {
             List<byte[]> jpgs = new ArrayList<>();
-            int[] sz = printCanvas.getPageSizePts();
+            int[] baseSz = printCanvas.getPageSizePts();
             for (int i = 0; i < photoItems.size(); i++) {
                 PhotoItem item = photoItems.get(i);
+                int[] itemSz = pageSizeForItem(baseSz, item);
                 Bitmap orig = decodePhotoAt(i, 2200);
                 Bitmap eff = PrintHelper.applyPhotoEffects(orig, settings.autoCorrect, settings.sharpness, settings.printDate);
-                RectF dst = computeItemRectOnPage(item, eff.getWidth(), eff.getHeight(), sz[0], sz[1], settings.borderless);
-                byte[] jpg = PrintHelper.renderBitmapToJpegPlaced(eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale);
+                RectF dst = computeItemRectOnPage(item, eff.getWidth(), eff.getHeight(), itemSz[0], itemSz[1], settings.borderless);
+                byte[] jpg = PrintHelper.renderBitmapToJpegPlaced(eff, itemSz[0], itemSz[1], dst, settings.borderless, settings.grayscale);
                 int count = Math.max(1, item.copies) * Math.max(1, copies);
                 for (int c = 0; c < count; c++) jpgs.add(jpg);
                 if (eff != orig) orig.recycle();
@@ -1497,12 +1513,13 @@ public class PrintActivity extends AppCompatActivity {
                     int sentIdx = 0;
                     for (int i = 0; i < photoItems.size() && !cancelled.get(); i++) {
                         PhotoItem item = photoItems.get(i);
+                        int[] itemSz = pageSizeForItem(sz, item);
                         Bitmap orig = decodePhotoAt(i, 2200);
                         Bitmap eff = PrintHelper.applyPhotoEffects(
                                 orig, settings.autoCorrect, settings.sharpness, settings.printDate);
-                        RectF dst = computeItemRectOnPage(item, eff.getWidth(), eff.getHeight(), sz[0], sz[1], settings.borderless);
+                        RectF dst = computeItemRectOnPage(item, eff.getWidth(), eff.getHeight(), itemSz[0], itemSz[1], settings.borderless);
                         byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(
-                                eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale);
+                                eff, itemSz[0], itemSz[1], dst, settings.borderless, settings.grayscale);
                         if (eff != orig) orig.recycle();
                         eff.recycle();
 
@@ -1540,7 +1557,9 @@ public class PrintActivity extends AppCompatActivity {
                     currentTotalHeader[0] = "Total · Overall";
                     updateProgressUi.accept(new int[]{5, 10}, "Preparing photo...");
                     Bitmap bmp = printCanvas.getBitmap() != null ? printCanvas.getBitmap() : PrintHelper.decodeBitmap(this, fileUri, 3000);
-                    int[] sz = printCanvas.getPageSizePts();
+                    PhotoItem activeItem = photoItems.isEmpty() ? null
+                            : photoItems.get(Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1)));
+                    int[] sz = pageSizeForItem(printCanvas.getPageSizePts(), activeItem);
                     RectF rect = printCanvas.getPhotoRectOnPdfPage(sz[0], sz[1]);
                     byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
                     IppClient.UploadProgress singleUp = p -> updateProgressUi.accept(
@@ -1857,14 +1876,18 @@ public class PrintActivity extends AppCompatActivity {
             ArrayList<String> uriStrs = new ArrayList<>();
             ArrayList<Integer> rots = new ArrayList<>();
             ArrayList<Integer> cps = new ArrayList<>();
-            for (PhotoItem it : photoItems) {
+            boolean[] landscapes = new boolean[photoItems.size()];
+            for (int i = 0; i < photoItems.size(); i++) {
+                PhotoItem it = photoItems.get(i);
                 uriStrs.add(it.uriString);
                 rots.add(it.rotationDeg);
                 cps.add(it.copies);
+                landscapes[i] = it.landscapePage;
             }
             outState.putStringArrayList("state_photo_uris", uriStrs);
             outState.putIntegerArrayList("state_photo_rots", rots);
             outState.putIntegerArrayList("state_photo_copies", cps);
+            outState.putBooleanArray("state_photo_landscapes", landscapes);
         }
         if (!isPdf && printCanvas != null) {
             outState.putFloat("state_cx", printCanvas.getCenterXNorm());

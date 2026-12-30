@@ -11,6 +11,7 @@ public class PhotoItem {
     public String uriString;
     public int rotationDeg = 0;
     public int copies = 1;
+    public boolean landscapePage = false;
     public float centerXNorm = 0.5f;
     public float centerYNorm = 0.5f;
     public float widthFrac = 0.9f;
