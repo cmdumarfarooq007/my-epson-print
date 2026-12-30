@@ -433,17 +433,19 @@ public class PrintActivity extends AppCompatActivity {
     private void renderFilmstrip() {
         layoutThumbnails.removeAllViews();
         float d = getResources().getDisplayMetrics().density;
-        int w = (int) (74 * d);
-        int h = (int) (54 * d);
-        int m = (int) (4 * d);
+        int w = (int) (96 * d);
+        int side = (int) (3 * d);
+        int gap = (int) (8 * d);
         for (int i = 0; i < photoItems.size(); i++) {
             final int idx = i;
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             Bitmap thumb = (i < thumbCache.size()) ? thumbCache.get(i) : null;
             if (thumb != null) iv.setImageBitmap(thumb);
-            iv.setPadding(m / 2, m / 2, m / 2, m / 2);
-            iv.setBackgroundColor(i == activePhotoIdx ? Color.parseColor("#4D79FF") : Color.parseColor("#555555"));
+            // Flush top/bottom inside the dark filmstrip with subtle blue side border on active photo (matching iPrint)
+            boolean isActive = (i == activePhotoIdx);
+            iv.setPadding(isActive ? side : 0, 0, isActive ? side : 0, 0);
+            iv.setBackgroundColor(isActive ? Color.parseColor("#5A76D6") : Color.TRANSPARENT);
             iv.setOnClickListener(v -> {
                 if (activePhotoIdx == idx) return;
                 saveCurrentCanvasTransform();
@@ -456,18 +458,19 @@ public class PrintActivity extends AppCompatActivity {
                 refreshPhotoCanvas();
                 renderFilmstrip();
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
-            lp.setMargins(0, 0, m * 2, 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    w, LinearLayout.LayoutParams.MATCH_PARENT);
+            lp.setMargins(0, 0, gap, 0);
             iv.setLayoutParams(lp);
             layoutThumbnails.addView(iv);
         }
         boolean multi = photoItems.size() > 1;
         btnPhotoLeft.setVisibility(multi ? View.VISIBLE : View.GONE);
         btnPhotoRight.setVisibility(multi ? View.VISIBLE : View.GONE);
-        if (!photoItems.isEmpty()) {
-            int curCopies = photoItems.get(Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1))).copies;
-            btnPhotoCopies.setText(curCopies + "x");
-        }
+        int curCopies = photoItems.isEmpty() ? 1
+                : photoItems.get(Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1))).copies;
+        btnPhotoCopies.setVisibility((multi || curCopies > 1) ? View.VISIBLE : View.GONE);
+        btnPhotoCopies.setText(curCopies + "x");
         txtThumbCount.setText((activePhotoIdx + 1) + "/" + Math.max(1, photoItems.size()));
     }
 

@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#DDE1E6">
+    android:background="#E2E2E2">
 
     <!-- White Top Bar matching screenshots -->
     <LinearLayout
@@ -70,22 +70,21 @@
             android:visibility="gone"
             android:contentDescription="PDF preview" />
 
-        <!-- Top-right Paper Size Badge -->
+        <!-- Top-right Paper Size Badge (flush flat white box matching iPrint) -->
         <TextView
             android:id="@+id/txtPaperBadge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|end"
             android:background="#FFFFFF"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
             android:text="A4 210 x 297 mm"
             android:textColor="#002B80"
             android:textSize="13sp"
-            android:textStyle="bold"
-            android:elevation="2dp" />
+            android:textStyle="bold" />
 
         <!-- Left & Right Edge Arrows for PDF pages (matching screenshot) -->
         <TextView
@@ -131,29 +130,30 @@
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <!-- Subtle Status Pill -->
+        <!-- Subtle Status Pill (hidden during idle preview so canvas stays clean like iPrint) -->
         <TextView
             android:id="@+id/txtPrintStatus"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|center_horizontal"
             android:layout_marginBottom="6dp"
-            android:background="#991A1F2B"
+            android:background="#B31A1F2B"
             android:paddingStart="10dp"
             android:paddingEnd="10dp"
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
-            android:text="Drag to place · Pinch or drag corner to resize"
+            android:text=""
             android:textColor="#FFFFFF"
-            android:textSize="11sp" />
+            android:textSize="11sp"
+            android:visibility="gone" />
     </FrameLayout>
 
-    <!-- Dark Thumbnail Filmstrip (matching screenshots) -->
+    <!-- Dark Thumbnail Filmstrip (matching Epson iPrint) -->
     <LinearLayout
         android:id="@+id/layoutFilmstripBar"
         android:layout_width="match_parent"
-        android:layout_height="72dp"
-        android:background="#2B2B2B"
+        android:layout_height="76dp"
+        android:background="#333333"
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
@@ -169,7 +169,7 @@
                 android:layout_height="match_parent"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:paddingStart="10dp"
+                android:paddingStart="12dp"
                 android:paddingEnd="10dp" />
         </HorizontalScrollView>
 
@@ -177,7 +177,7 @@
             android:id="@+id/btnPhotoLeft"
             android:layout_width="30dp"
             android:layout_height="match_parent"
-            android:background="#242424"
+            android:background="#282828"
             android:gravity="center"
             android:text="‹"
             android:textColor="#FFFFFF"
@@ -190,7 +190,7 @@
             android:id="@+id/btnPhotoRight"
             android:layout_width="30dp"
             android:layout_height="match_parent"
-            android:background="#242424"
+            android:background="#282828"
             android:gravity="center"
             android:text="›"
             android:textColor="#FFFFFF"
@@ -201,36 +201,42 @@
 
         <TextView
             android:id="@+id/btnPhotoCopies"
-            android:layout_width="42dp"
+            android:layout_width="40dp"
             android:layout_height="match_parent"
-            android:background="#1E293B"
+            android:background="#222222"
             android:gravity="center"
             android:text="1x"
             android:textColor="#FFFFFF"
             android:textSize="13sp"
             android:textStyle="bold"
             android:clickable="true"
-            android:focusable="true" />
+            android:focusable="true"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/btnAddPhoto"
-            android:layout_width="54dp"
+            android:layout_width="74dp"
             android:layout_height="match_parent"
-            android:background="#222222"
+            android:background="@drawable/bg_add_photo_btn"
             android:gravity="center"
             android:text="+"
-            android:textColor="#FFFFFF"
-            android:textSize="30sp"
+            android:textColor="#F0F0F0"
+            android:textSize="28sp"
             android:clickable="true"
             android:focusable="true" />
     </LinearLayout>
+
+    <!-- Thin dark-blue separator rule matching Epson iPrint -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:background="#002B80" />
 
     <!-- White Bottom Bar (CLEAR | ROTATE | PRINT) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="52dp"
         android:background="#FFFFFF"
-        android:elevation="8dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
         android:paddingStart="6dp"
@@ -273,13 +279,15 @@
 
         <Button
             android:id="@+id/btnPrint"
-            android:layout_width="112dp"
-            android:layout_height="40dp"
+            android:layout_width="132dp"
+            android:layout_height="44dp"
             android:backgroundTint="#002B80"
             android:text="PRINT"
             android:textColor="#FFFFFF"
             android:textSize="14sp"
             android:textStyle="bold"
-            app:cornerRadius="2dp" />
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            app:cornerRadius="1dp" />
     </LinearLayout>
 </LinearLayout>
