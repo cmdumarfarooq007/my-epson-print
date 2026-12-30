@@ -191,9 +191,9 @@ public class EsclClient {
         if (progress != null) progress.onProgress(15, "Starting scan job...");
         String base = printer.getEsclBaseUrl();
 
-        // Read scanner capabilities first so we never exceed MaxWidth/MaxHeight or send unsupported version
-        ScanCapabilities caps = getCapabilities(printer);
-        if (caps.available) {
+        // Read scanner capabilities once (skip re-probe after HTTP 426 TLS upgrade so HTTPS isn't overwritten back to HTTP)
+        ScanCapabilities caps = allowUpgrade ? getCapabilities(printer) : new ScanCapabilities();
+        if (allowUpgrade && caps.available) {
             printer.esclPort = caps.workingPort;
             printer.esclUseTls = caps.workingTls;
             base = printer.getEsclBaseUrl();
@@ -236,7 +236,8 @@ public class EsclClient {
             code = pr.code;
             location = pr.location;
             if (code == 201 || code == 200 || code == 426) break;
-            if (code != 409) break;
+            // Advance to simpler payload on 409 (conflict), 400/415/422 (bad/unsupported XML), or 500
+            if (code != 409 && code != 400 && code != 415 && code != 422 && code != 500) break;
         }
 
         if (allowUpgrade && code == 426 && !printer.esclUseTls) {
@@ -266,10 +267,17 @@ public class EsclClient {
             throw new IOException("Scanner did not return job Location header");
         }
 
-        String scheme = printer.esclUseTls ? "https://" : "http://";
-        String jobUrl = location.startsWith("http")
-                ? location
-                : (scheme + printer.host + ":" + printer.esclPort + (location.startsWith("/") ? location : "/" + location));
+        String jobUrl;
+        if (location.startsWith("http")) {
+            jobUrl = location;
+        } else {
+            try {
+                jobUrl = new URL(new URL(base + "/ScanJobs"), location).toString();
+            } catch (Exception e) {
+                String scheme = printer.esclUseTls ? "https://" : "http://";
+                jobUrl = scheme + printer.host + ":" + printer.esclPort + (location.startsWith("/") ? location : "/" + location);
+            }
+        }
         if (!LanHttp.isSameHostRedirect(base + "/ScanJobs", jobUrl)) {
             throw new IOException("Blocked scan Location redirect to different host: " + jobUrl);
         }
@@ -504,7 +512,16 @@ public class EsclClient {
             if (code == 426 && urlStr.startsWith("http://")) {
                 conn.disconnect();
                 conn = null;
-                return httpGetWithUpgrade("https://" + urlStr.substring("http://".length()), pinKey, connectTimeout, readTimeout);
+                String httpsUrl = "https://" + urlStr.substring("http://".length());
+                try {
+                    return httpGetWithUpgrade(httpsUrl, pinKey, connectTimeout, readTimeout);
+                } catch (IOException samePortErr) {
+                    URL hu = new URL(httpsUrl);
+                    if (hu.getPort() != 443) {
+                        return httpGetWithUpgrade("https://" + hu.getHost() + ":443" + hu.getFile(), pinKey, connectTimeout, readTimeout);
+                    }
+                    throw samePortErr;
+                }
             }
             if (code != 200) {
                 throw new IOException("HTTP " + code);

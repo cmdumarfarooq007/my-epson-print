@@ -456,24 +456,30 @@ public class LocalPrefs {
 
     public static void deletePrinter(Context ctx, String hostOrKey) {
         if (hostOrKey == null) return;
-        String pinKeyToClear = hostOrKey;
+        List<String> removedKeys = new ArrayList<>();
         synchronized (LOCK) {
             List<PrinterInfo> all = loadAllPrintersLocked(ctx);
             for (PrinterInfo p : all) {
                 if (hostOrKey.equalsIgnoreCase(p.getUniqueKey()) || hostOrKey.equalsIgnoreCase(p.host)) {
-                    pinKeyToClear = p.getUniqueKey();
-                    break;
+                    removedKeys.add(p.getUniqueKey());
                 }
             }
             all.removeIf(p -> hostOrKey.equalsIgnoreCase(p.getUniqueKey()) || hostOrKey.equalsIgnoreCase(p.host));
             SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             String active = sp.getString(KEY_ACTIVE_HOST, null);
-            if (hostOrKey.equalsIgnoreCase(active)) {
+            if (active != null && (hostOrKey.equalsIgnoreCase(active) || removedKeys.contains(active))) {
                 active = all.isEmpty() ? null : all.get(0).getUniqueKey();
             }
             persistListLocked(ctx, all, active);
+            sp.edit().remove(KEY_HOST).remove(KEY_NAME).apply();
         }
-        LanHttp.clearPin(ctx, pinKeyToClear);
+        if (removedKeys.isEmpty()) {
+            LanHttp.clearPin(ctx, hostOrKey);
+        } else {
+            for (String k : removedKeys) {
+                LanHttp.clearPin(ctx, k);
+            }
+        }
     }
 
     public static void setActivePrinter(Context ctx, PrinterInfo info) {
@@ -514,6 +520,7 @@ public class LocalPrefs {
         }
         SharedPreferences.Editor ed = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
         ed.putString(KEY_PRINTERS_JSON, arr.toString());
+        ed.remove(KEY_HOST);
         if (activeHost != null) {
             ed.putString(KEY_ACTIVE_HOST, activeHost);
         } else {

@@ -54,6 +54,7 @@ public class PrintActivity extends AppCompatActivity {
     private boolean isOfficeDoc = false;
     private String incomingMime = "";
     private PrinterInfo printer;
+    private android.app.Dialog activeProgressDlg;
     private Bitmap loadedBitmap;
     // Memory-safe: store lightweight PhotoItem metadata + small thumbnails instead of full-res Bitmaps
     private final ArrayList<PhotoItem> photoItems = new ArrayList<>();
@@ -145,6 +146,10 @@ public class PrintActivity extends AppCompatActivity {
         btnPrint = findViewById(R.id.btnPrint);
 
         resolveIntent(getIntent());
+        // Reload per-printer settings and clamp against cached capabilities now that printer is resolved
+        String resolvedKey = printer != null ? printer.getUniqueKey() : "";
+        settings = LocalPrefs.loadPrintSettings(this, resolvedKey);
+        LocalPrefs.loadCapabilities(this, resolvedKey).clamp(settings);
         txtScreenTitle.setText(isPdf ? "Print Documents" : "Print Photos");
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
@@ -179,12 +184,13 @@ public class PrintActivity extends AppCompatActivity {
             saveCurrentCanvasTransform();
             int idx = Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1));
             photoItems.get(idx).rotate90();
-            if (idx < thumbCache.size() && thumbCache.get(idx) != null) {
+            if (idx < thumbCache.size() && thumbCache.get(idx) != null && !thumbCache.get(idx).isRecycled()) {
                 Bitmap tb = thumbCache.get(idx);
                 Matrix m = new Matrix();
                 m.postRotate(90);
                 Bitmap rotThumb = Bitmap.createBitmap(tb, 0, 0, tb.getWidth(), tb.getHeight(), m, true);
                 thumbCache.set(idx, rotThumb);
+                if (rotThumb != tb) tb.recycle();
             }
             refreshPhotoCanvas();
             renderFilmstrip();
@@ -808,6 +814,17 @@ public class PrintActivity extends AppCompatActivity {
         }
     }
 
+    private void setStatusText(String msg) {
+        if (txtPrintStatus == null) return;
+        if (msg == null || msg.trim().isEmpty()) {
+            txtPrintStatus.setText("");
+            txtPrintStatus.setVisibility(View.GONE);
+        } else {
+            txtPrintStatus.setText(msg);
+            txtPrintStatus.setVisibility(View.VISIBLE);
+        }
+    }
+
     private void showPrinterErrorDialog(IppClient.PrintResult res) {
         me.print.ui.FriendlyError.show(this, res.message, "Retry", this::executePrint);
     }
@@ -942,8 +959,11 @@ public class PrintActivity extends AppCompatActivity {
         if (chosen.wifiSsid != null && !chosen.wifiSsid.trim().isEmpty()) {
             txtPrintStatus.setText("Connecting Wi-Fi " + chosen.wifiSsid + "...");
             PrinterWifiHelper.connect(this, chosen.wifiSsid, chosen.wifiPassword, new PrinterWifiHelper.Callback() {
-                @Override public void onConnected() { startDirectIppPrintWithProgress(chosen); }
+                @Override public void onConnected() {
+                    if (!isFinishing() && !isDestroyed()) startDirectIppPrintWithProgress(chosen);
+                }
                 @Override public void onUnavailable(String reason) {
+                    if (isFinishing() || isDestroyed()) return;
                     Toast.makeText(PrintActivity.this, reason, Toast.LENGTH_LONG).show();
                     startDirectIppPrintWithProgress(chosen);
                 }
@@ -1119,6 +1139,11 @@ public class PrintActivity extends AppCompatActivity {
             } catch (Exception ignored) {}
         });
         final android.app.Dialog progressDlg = progBuilder.show();
+        activeProgressDlg = progressDlg;
+        if (progressDlg == null || isFinishing() || isDestroyed()) {
+            btnPrint.setEnabled(true);
+            return;
+        }
 
         final int[] monotonicTotal = new int[]{0};
         final String[] currentTotalHeader = new String[]{"Total · Overall"};
@@ -1224,6 +1249,10 @@ public class PrintActivity extends AppCompatActivity {
                                     "image/jpeg", sIdx == totalSheets - 1, sheetUp, cancelled, activeConn);
                         } else {
                             res = IppClient.printJob(targetPrinter, jpegBytes, opts, sheetUp, cancelled, activeConn, onJobAccepted);
+                        }
+                        if (containerJobId > 0 && !res.ok && !cancelled.get()) {
+                            final int staleId = containerJobId;
+                            try { cancelExecutor.execute(() -> IppClient.cancelJob(targetPrinter, staleId)); } catch (Exception ignored) {}
                         }
                         recordAndCancelIfNeeded.accept(res);
                         if (!res.ok || cancelled.get()) break;
@@ -1391,22 +1420,33 @@ public class PrintActivity extends AppCompatActivity {
                         if (settings.duplexIdx != 0) {
                             final AtomicBoolean allowOneSided = new AtomicBoolean(false);
                             final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
-                            mainHandler.post(() -> new AppDialog.Builder(this)
-                                    .setTitle("2-Sided Printing Unavailable")
-                                    .setMessage("This printer rejected raw PDF format (0x040A). Printing pages as images will be ONE-SIDED only.\n\nContinue one-sided?")
-                                    .setPositiveButton("Continue One-Sided", () -> {
-                                        allowOneSided.set(true);
-                                        latch.countDown();
-                                    })
-                                    .setNegativeButton("Cancel", () -> {
-                                        cancelled.set(true);
-                                        latch.countDown();
-                                    })
-                                    .setOnCancel(() -> {
-                                        cancelled.set(true);
-                                        latch.countDown();
-                                    })
-                                    .show());
+                            mainHandler.post(() -> {
+                                if (isFinishing() || isDestroyed()) {
+                                    cancelled.set(true);
+                                    latch.countDown();
+                                    return;
+                                }
+                                android.app.Dialog d = new AppDialog.Builder(this)
+                                        .setTitle("2-Sided Printing Unavailable")
+                                        .setMessage("This printer rejected raw PDF format (0x040A). Printing pages as images will be ONE-SIDED only.\n\nContinue one-sided?")
+                                        .setPositiveButton("Continue One-Sided", () -> {
+                                            allowOneSided.set(true);
+                                            latch.countDown();
+                                        })
+                                        .setNegativeButton("Cancel", () -> {
+                                            cancelled.set(true);
+                                            latch.countDown();
+                                        })
+                                        .setOnCancel(() -> {
+                                            cancelled.set(true);
+                                            latch.countDown();
+                                        })
+                                        .show();
+                                if (d == null) {
+                                    cancelled.set(true);
+                                    latch.countDown();
+                                }
+                            });
                             try { latch.await(); } catch (InterruptedException ignored) {}
                             if (!allowOneSided.get() || cancelled.get()) {
                                 cancelled.set(true);
@@ -1546,38 +1586,42 @@ public class PrintActivity extends AppCompatActivity {
                 final boolean finalCompleted = confirmedCompleted;
                 final boolean finalUnknown = jobStateUnknown;
                 mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     btnPrint.setEnabled(true);
                     if (progressDlg.isShowing()) {
                         try { progressDlg.dismiss(); } catch (Exception ignored) {}
                     }
+                    activeProgressDlg = null;
                     if (cancelled.get()) {
                         boolean noJobCreated = activeJobId[0] <= 0 && activeJobUri[0].trim().isEmpty();
                         String msg = (cancelConfirmed.get() || noJobCreated)
                                 ? "Print job canceled"
                                 : "Could not cancel — printer may finish the current page. Press Stop on printer.";
-                        txtPrintStatus.setText(msg);
+                        setStatusText(msg);
                         Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                     } else if (finalRes.ok && finalCompleted) {
-                        txtPrintStatus.setText("100% · ✓ Print complete!");
+                        setStatusText("100% · ✓ Print complete!");
                         Toast.makeText(this, "Print complete!", Toast.LENGTH_SHORT).show();
                     } else if (finalRes.ok && finalUnknown) {
-                        txtPrintStatus.setText("Job sent (completion not confirmed by printer)");
+                        setStatusText("Job sent (completion not confirmed by printer)");
                         Toast.makeText(this, "Job sent — check printer display", Toast.LENGTH_LONG).show();
                     } else if (finalRes.ok) {
-                        txtPrintStatus.setText("Job submitted — still printing on device");
+                        setStatusText("Job submitted — still printing on device");
                         Toast.makeText(this, "Job still processing on printer", Toast.LENGTH_LONG).show();
                     } else {
-                        txtPrintStatus.setText("✗ " + finalRes.message);
+                        setStatusText("✗ " + finalRes.message);
                         showPrinterErrorDialog(finalRes);
                     }
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     btnPrint.setEnabled(true);
                     if (progressDlg.isShowing()) {
                         try { progressDlg.dismiss(); } catch (Exception ignored) {}
                     }
-                    txtPrintStatus.setText("✗ Error: " + e.getMessage());
+                    activeProgressDlg = null;
+                    setStatusText("✗ Error: " + e.getMessage());
                 });
             }
         });
@@ -1614,6 +1658,9 @@ public class PrintActivity extends AppCompatActivity {
         if (tempUnlockedPdf != null && tempUnlockedPdf.exists()) {
             outState.putString("state_unlocked_pdf_path", tempUnlockedPdf.getAbsolutePath());
         }
+        if (tempOfficePdf != null && tempOfficePdf.exists()) {
+            outState.putString("state_office_pdf_path", tempOfficePdf.getAbsolutePath());
+        }
     }
 
     @Override
@@ -1629,6 +1676,14 @@ public class PrintActivity extends AppCompatActivity {
             File restored = new File(unlockedPath);
             if (restored.exists()) {
                 tempUnlockedPdf = restored;
+                fileUri = Uri.fromFile(restored);
+            }
+        }
+        String officePath = savedInstanceState.getString("state_office_pdf_path", null);
+        if (officePath != null) {
+            File restored = new File(officePath);
+            if (restored.exists()) {
+                tempOfficePdf = restored;
                 fileUri = Uri.fromFile(restored);
             }
         }
@@ -1655,6 +1710,11 @@ public class PrintActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        mainHandler.removeCallbacksAndMessages(null);
+        if (activeProgressDlg != null && activeProgressDlg.isShowing()) {
+            try { activeProgressDlg.dismiss(); } catch (Exception ignored) {}
+        }
+        activeProgressDlg = null;
         executor.shutdownNow();
         cancelExecutor.shutdownNow();
         // Keep unlocked/office temp PDF across rotation; wipe when leaving PrintActivity for real

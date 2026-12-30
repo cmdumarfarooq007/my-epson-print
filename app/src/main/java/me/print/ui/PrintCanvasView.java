@@ -153,12 +153,13 @@ public class PrintCanvasView extends View {
         int[] sz = getPageSizePts();
         float pageAspect = (float) sz[0] / sz[1];
         float bmpAspect = (float) bitmap.getWidth() / bitmap.getHeight();
-        float usable = borderless ? 1.0f : (1.0f - (48f / sz[0]));
+        float usableW = borderless ? 1.0f : (1.0f - (48f / sz[0]));
+        float usableH = borderless ? 1.0f : (1.0f - (48f / sz[1]));
         if (bmpAspect >= pageAspect) {
             // match height
-            widthFrac = (usable * sz[1] / sz[0]) * bmpAspect;
+            widthFrac = (usableH * sz[1] / sz[0]) * bmpAspect;
         } else {
-            widthFrac = usable;
+            widthFrac = usableW;
         }
         centerXNorm = 0.5f;
         centerYNorm = 0.5f;
@@ -263,9 +264,9 @@ public class PrintCanvasView extends View {
         }
         computePhotoRect();
 
-        // 1. Printable region matches either full sheet (borderless) or crisp white border inset
+        // 1. Printable region matches exact 24pt PrintHelper clip margin (or full sheet if borderless)
         int[] sz = getPageSizePts();
-        float inset = borderless ? 0f : Math.max(2f, (10f / sz[0]) * paperRect.width());
+        float inset = borderless ? 0f : Math.max(2f, (24f / sz[0]) * paperRect.width());
         printableRect.set(
                 paperRect.left + inset,
                 paperRect.top + inset,
@@ -291,8 +292,10 @@ public class PrintCanvasView extends View {
         canvas.drawBitmap(bitmap, null, photoRect, photoPaint);
         canvas.restore();
 
-        // 5. Crisp solid white outer frame edge (no blue box, no dashed line, no corner circle)
-        canvas.drawRect(printableRect, framePaint);
+        // 5. Crisp solid white outer frame edge in Borders mode only (don't cover borderless photo edge)
+        if (!borderless) {
+            canvas.drawRect(printableRect, framePaint);
+        }
     }
 
     @Override
@@ -328,11 +331,17 @@ public class PrintCanvasView extends View {
                 lastTouchX = x;
                 lastTouchY = y;
 
-                if (draggingMove && paperRect.width() > 0 && paperRect.height() > 0) {
+                if (draggingMove && paperRect.width() > 0 && paperRect.height() > 0 && bitmap != null) {
                     centerXNorm += dx / paperRect.width();
                     centerYNorm += dy / paperRect.height();
-                    centerXNorm = Math.max(0.05f, Math.min(0.95f, centerXNorm));
-                    centerYNorm = Math.max(0.05f, Math.min(0.95f, centerYNorm));
+                    float halfW = widthFrac / 2f;
+                    float halfH = (widthFrac * ((float) bitmap.getHeight() / bitmap.getWidth()) * paperRect.width() / paperRect.height()) / 2f;
+                    float minX = Math.min(0.05f, 1f - halfW);
+                    float maxX = Math.max(0.95f, halfW);
+                    float minY = Math.min(0.05f, 1f - halfH);
+                    float maxY = Math.max(0.95f, halfH);
+                    centerXNorm = Math.max(minX, Math.min(maxX, centerXNorm));
+                    centerYNorm = Math.max(minY, Math.min(maxY, centerYNorm));
                     invalidate();
                 }
                 return true;

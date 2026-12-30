@@ -71,9 +71,10 @@ public class MainActivity extends AppCompatActivity {
                 if (uri != null) openPrintScreen(uri, true);
             });
 
-    private final ActivityResultLauncher<String> locationPermissionLauncher =
-            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
-                if (!granted) {
+    private final ActivityResultLauncher<String[]> locationPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
+                boolean fine = Boolean.TRUE.equals(result.get(android.Manifest.permission.ACCESS_FINE_LOCATION));
+                if (!fine) {
                     Toast.makeText(this, "Location permission helps detect nearby Wi-Fi Direct printers.", Toast.LENGTH_LONG).show();
                 } else {
                     refreshLiveDiscovery();
@@ -82,7 +83,10 @@ public class MainActivity extends AppCompatActivity {
 
     private void requestLocationIfNeededForWifiDirect() {
         if (!PrinterWifiHelper.hasLocationPermission(this)) {
-            locationPermissionLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION);
+            locationPermissionLauncher.launch(new String[]{
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION
+            });
         }
     }
 
@@ -157,6 +161,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        mainHandler.removeCallbacksAndMessages(null);
         unregisterNetworkWatchers();
         if (discovery != null) discovery.stop();
         executor.shutdownNow();
@@ -168,9 +173,13 @@ public class MainActivity extends AppCompatActivity {
                 @Override
                 public void onReceive(Context context, Intent intent) {
                     if (isFinishing() || isDestroyed()) return;
-                    if (WifiManager.SCAN_RESULTS_AVAILABLE_ACTION.equals(intent.getAction())) {
+                    String action = intent.getAction();
+                    if (WifiManager.WIFI_STATE_CHANGED_ACTION.equals(action)) {
                         updateWifiBadge();
-                        if (PrinterWifiHelper.isWifiConnected(MainActivity.this)
+                        refreshLiveDiscovery();
+                    } else if (WifiManager.SCAN_RESULTS_AVAILABLE_ACTION.equals(action)) {
+                        updateWifiBadge();
+                        if (PrinterWifiHelper.isWifiEnabled(MainActivity.this)
                                 && !PrinterWifiHelper.isOnRouterWifi(MainActivity.this)) {
                             mergeDirectSsids();
                         }
@@ -178,26 +187,62 @@ public class MainActivity extends AppCompatActivity {
                 }
             };
             try {
-                registerReceiver(scanReceiver, new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION));
+                IntentFilter filter = new IntentFilter();
+                filter.addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION);
+                filter.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
+                androidx.core.content.ContextCompat.registerReceiver(
+                        this, scanReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
             } catch (Exception ignored) {}
         }
 
         if (connectivityManager != null && wifiCallback == null) {
-            wifiCallback = new ConnectivityManager.NetworkCallback() {
-                @Override
-                public void onAvailable(@NonNull Network network) {
-                    mainHandler.post(() -> {
-                        if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
-                    });
-                }
+            ConnectivityManager.NetworkCallback cb;
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                cb = new ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
+                    @Override
+                    public void onAvailable(@NonNull Network network) {
+                        mainHandler.post(() -> {
+                            if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
+                        });
+                    }
 
-                @Override
-                public void onLost(@NonNull Network network) {
-                    mainHandler.post(() -> {
-                        if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
-                    });
-                }
-            };
+                    @Override
+                    public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
+                        android.net.TransportInfo ti = caps.getTransportInfo();
+                        if (ti instanceof android.net.wifi.WifiInfo) {
+                            PrinterWifiHelper.setCachedSsid(((android.net.wifi.WifiInfo) ti).getSSID());
+                        }
+                        mainHandler.post(() -> {
+                            if (!isFinishing() && !isDestroyed()) updateWifiBadge();
+                        });
+                    }
+
+                    @Override
+                    public void onLost(@NonNull Network network) {
+                        PrinterWifiHelper.setCachedSsid("");
+                        mainHandler.post(() -> {
+                            if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
+                        });
+                    }
+                };
+            } else {
+                cb = new ConnectivityManager.NetworkCallback() {
+                    @Override
+                    public void onAvailable(@NonNull Network network) {
+                        mainHandler.post(() -> {
+                            if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
+                        });
+                    }
+
+                    @Override
+                    public void onLost(@NonNull Network network) {
+                        mainHandler.post(() -> {
+                            if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
+                        });
+                    }
+                };
+            }
+            wifiCallback = cb;
             try {
                 NetworkRequest req = new NetworkRequest.Builder()
                         .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -220,12 +265,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateWifiBadge() {
         if (txtWifiModeBadge == null) return;
-        if (!PrinterWifiHelper.isWifiConnected(this)) {
+        if (!PrinterWifiHelper.isWifiEnabled(this)) {
             txtWifiModeBadge.setText("Wi-Fi Off");
         } else if (PrinterWifiHelper.isOnRouterWifi(this)) {
             txtWifiModeBadge.setText("Router");
-        } else {
+        } else if (PrinterWifiHelper.isWifiConnected(this)) {
             txtWifiModeBadge.setText("Wi-Fi Direct");
+        } else {
+            txtWifiModeBadge.setText("Wi-Fi On");
         }
     }
 
@@ -235,7 +282,7 @@ public class MainActivity extends AppCompatActivity {
         livePrinters.clear();
         liveStatusMap.clear();
 
-        if (!PrinterWifiHelper.isWifiConnected(this)) {
+        if (!PrinterWifiHelper.isWifiEnabled(this)) {
             searching = false;
             renderPrinterHeader();
             return;
@@ -249,7 +296,7 @@ public class MainActivity extends AppCompatActivity {
         }
         renderPrinterHeader();
 
-        if (discovery != null) {
+        if (discovery != null && PrinterWifiHelper.isWifiConnected(this)) {
             discovery.start(5000, new PrinterDiscovery.Callback() {
                 @Override
                 public void onUpdate(List<PrinterInfo> printers) {
@@ -264,6 +311,10 @@ public class MainActivity extends AppCompatActivity {
                     renderPrinterHeader();
                 }
             });
+        } else {
+            // Wi-Fi radio is ON but not yet connected to a router -> keep showing nearby Wi-Fi Direct printers
+            searching = false;
+            renderPrinterHeader();
         }
     }
 
@@ -356,10 +407,10 @@ public class MainActivity extends AppCompatActivity {
             for (PrinterInfo p : livePrinters) {
                 if (p.getUniqueKey().equals(currentPrinter.getUniqueKey())) return;
             }
+            return; // Never overwrite an explicitly selected saved printer silently
         }
-        if (livePrinters.size() == 1) {
+        if (LocalPrefs.loadAllPrinters(this).isEmpty() && livePrinters.size() == 1) {
             currentPrinter = livePrinters.get(0);
-            LocalPrefs.savePrinter(this, currentPrinter);
         }
     }
 
@@ -384,14 +435,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void renderPrinterHeader() {
         updateWifiBadge();
-        boolean wifiOn = PrinterWifiHelper.isWifiConnected(this);
+        boolean wifiReady = PrinterWifiHelper.isWifiEnabled(this);
         DynamicPrinterCardsHelper.render(
                 this,
                 layoutDynamicPrinterArea,
                 livePrinters,
                 currentPrinter,
                 liveStatusMap,
-                wifiOn,
+                wifiReady,
                 searching,
                 new DynamicPrinterCardsHelper.Callbacks() {
                     @Override

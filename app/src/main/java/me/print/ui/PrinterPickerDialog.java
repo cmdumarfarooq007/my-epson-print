@@ -309,6 +309,7 @@ public final class PrinterPickerDialog {
         });
 
         final Runnable cleanup = () -> {
+            mainHandler.removeCallbacksAndMessages(null);
             discovery.stop();
             probePool.shutdownNow();
             if (scanReceiverRef[0] != null) {
@@ -401,7 +402,11 @@ public final class PrinterPickerDialog {
         };
         scanReceiverRef[0] = receiver;
         try {
-            activity.registerReceiver(receiver, new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION));
+            androidx.core.content.ContextCompat.registerReceiver(
+                    activity,
+                    receiver,
+                    new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION),
+                    androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
         } catch (Exception ignored) {}
 
         dialog.show();
@@ -430,8 +435,7 @@ public final class PrinterPickerDialog {
                 return true;
             }
             if (host != null && !host.isEmpty()
-                    && s.host != null && s.host.equalsIgnoreCase(host)
-                    && (s.wifiSsid == null || s.wifiSsid.isEmpty())) {
+                    && s.host != null && s.host.equalsIgnoreCase(host)) {
                 return true;
             }
         }
@@ -477,13 +481,14 @@ public final class PrinterPickerDialog {
     }
 
     private static PrinterInfo findSavedByHost(List<PrinterInfo> saved, String host) {
+        PrinterInfo fallback = null;
         for (PrinterInfo s : saved) {
-            if (s.host != null && s.host.equalsIgnoreCase(host)
-                    && (s.wifiSsid == null || s.wifiSsid.isEmpty())) {
-                return s;
+            if (s.host != null && s.host.equalsIgnoreCase(host)) {
+                if (s.wifiSsid == null || s.wifiSsid.isEmpty()) return s;
+                if (fallback == null) fallback = s;
             }
         }
-        return null;
+        return fallback;
     }
 
     private static PrinterInfo copyPrinter(PrinterInfo src) {

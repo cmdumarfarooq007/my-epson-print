@@ -27,7 +27,13 @@ public class PrinterWifiHelper {
         void onUnavailable(String reason);
     }
 
+    private static final Object CB_LOCK = new Object();
     private static ConnectivityManager.NetworkCallback activeCallback;
+    private static volatile String cachedSsid = "";
+
+    public static void setCachedSsid(String ssid) {
+        cachedSsid = cleanSsid(ssid);
+    }
 
     /**
      * Returns lowercase Wi-Fi SSIDs currently visible in range (powered on).
@@ -62,8 +68,7 @@ public class PrinterWifiHelper {
             android.location.LocationManager lm = (android.location.LocationManager)
                     ctx.getApplicationContext().getSystemService(Context.LOCATION_SERVICE);
             if (lm == null) return false;
-            return lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)
-                    || lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER);
+            return androidx.core.location.LocationManagerCompat.isLocationEnabled(lm);
         } catch (Exception e) {
             return false;
         }
@@ -161,9 +166,11 @@ public class PrinterWifiHelper {
             if (wm != null && wm.isWifiEnabled()) {
                 android.net.wifi.WifiInfo info = wm.getConnectionInfo();
                 if (info != null) {
-                    return cleanSsid(info.getSSID());
+                    String s = cleanSsid(info.getSSID());
+                    if (!s.isEmpty()) return s;
                 }
             }
+            if (cachedSsid != null && !cachedSsid.isEmpty()) return cachedSsid;
         } catch (Exception ignored) {}
         return "";
     }
@@ -181,12 +188,47 @@ public class PrinterWifiHelper {
     /**
      * Returns true when connected to a normal router Wi-Fi (e.g. JioFiber),
      * and false when connected to a DIRECT-*-EPSON* Wi-Fi Direct network or disconnected.
+     * On Android 12-15 when Location is denied/off and SSID is redacted ("<unknown ssid>"),
+     * uses NET_CAPABILITY_INTERNET on the Wi-Fi network so Router Wi-Fi isn't mislabeled as Wi-Fi Direct.
      */
     public static boolean isOnRouterWifi(Context ctx) {
         if (!isWifiConnected(ctx)) return false;
         String ssid = getConnectedSsid(ctx);
-        if (ssid.isEmpty()) return false;
-        return !isEpsonDirectSsid(ssid);
+        if (!ssid.isEmpty()) {
+            return !isEpsonDirectSsid(ssid);
+        }
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        return true;
+                    }
+                }
+                for (Network n : cm.getAllNetworks()) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        return true;
+                    }
+                }
+            }
+            WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && wm.isWifiEnabled()) {
+                android.net.DhcpInfo dhcp = wm.getDhcpInfo();
+                if (dhcp != null && dhcp.gateway != 0) {
+                    int g = dhcp.gateway;
+                    String gw = (g & 0xFF) + "." + ((g >> 8) & 0xFF) + "."
+                            + ((g >> 16) & 0xFF) + "." + ((g >> 24) & 0xFF);
+                    if (!"192.168.223.1".equals(gw)) return true;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     public static boolean isWifiConnected(Context ctx) {
@@ -195,10 +237,27 @@ public class PrinterWifiHelper {
             if (wm != null && !wm.isWifiEnabled()) return false;
             ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
                     .getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return false;
-            for (Network n : cm.getAllNetworks()) {
-                NetworkCapabilities caps = cm.getNetworkCapabilities(n);
-                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            if (cm != null) {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        return true;
+                    }
+                }
+                for (Network n : cm.getAllNetworks()) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        return true;
+                    }
+                }
+            }
+            // Fallback for Android 12+ where getAllNetworks() can lag or omit non-validated hotspots
+            if (wm != null && wm.isWifiEnabled()) {
+                android.net.wifi.WifiInfo info = wm.getConnectionInfo();
+                if (info != null && (info.getSupplicantState() == android.net.wifi.SupplicantState.COMPLETED
+                        || info.getNetworkId() != -1
+                        || info.getIpAddress() != 0)) {
                     return true;
                 }
             }
@@ -316,9 +375,12 @@ public class PrinterWifiHelper {
                 .setNetworkSpecifier(specBuilder.build())
                 .build();
 
-        activeCallback = new ConnectivityManager.NetworkCallback() {
+        final ConnectivityManager.NetworkCallback myCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(@NonNull Network network) {
+                synchronized (CB_LOCK) {
+                    if (activeCallback != this) return;
+                }
                 try {
                     cm.bindProcessToNetwork(network);
                 } catch (Exception ignored) {}
@@ -327,6 +389,9 @@ public class PrinterWifiHelper {
 
             @Override
             public void onLost(@NonNull Network network) {
+                synchronized (CB_LOCK) {
+                    if (activeCallback != this) return;
+                }
                 try {
                     if (network.equals(cm.getBoundNetworkForProcess())) {
                         cm.bindProcessToNetwork(null);
@@ -336,6 +401,10 @@ public class PrinterWifiHelper {
 
             @Override
             public void onUnavailable() {
+                synchronized (CB_LOCK) {
+                    if (activeCallback != this) return;
+                    activeCallback = null;
+                }
                 try {
                     cm.bindProcessToNetwork(null);
                 } catch (Exception ignored) {}
@@ -343,9 +412,15 @@ public class PrinterWifiHelper {
             }
         };
 
+        synchronized (CB_LOCK) {
+            activeCallback = myCallback;
+        }
         try {
-            cm.requestNetwork(request, activeCallback);
+            cm.requestNetwork(request, myCallback);
         } catch (Exception e) {
+            synchronized (CB_LOCK) {
+                if (activeCallback == myCallback) activeCallback = null;
+            }
             main.post(() -> cb.onUnavailable(e.getMessage()));
         }
     }
@@ -369,11 +444,15 @@ public class PrinterWifiHelper {
         try {
             cm.bindProcessToNetwork(null);
         } catch (Exception ignored) {}
-        if (activeCallback != null) {
-            try {
-                cm.unregisterNetworkCallback(activeCallback);
-            } catch (Exception ignored) {}
+        ConnectivityManager.NetworkCallback toUnreg;
+        synchronized (CB_LOCK) {
+            toUnreg = activeCallback;
             activeCallback = null;
+        }
+        if (toUnreg != null) {
+            try {
+                cm.unregisterNetworkCallback(toUnreg);
+            } catch (Exception ignored) {}
         }
     }
 }

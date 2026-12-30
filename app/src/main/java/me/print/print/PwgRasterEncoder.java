@@ -128,13 +128,18 @@ public class PwgRasterEncoder {
         int bytesPerLine = w * bytesPerPixel;
         int colorSpace = grayscale ? 18 : 19; // 18 = SGray, 19 = sRGB
 
-        // PWG Raster 1796-byte big-endian page header (PWG 5102.4 Table 1)
+        // PWG Raster 1796-byte big-endian page header (PWG 5102.4 Table 1 / CUPS Raster v2)
         byte[] header = new byte[HEADER_SIZE];
         writeAscii(header, 0, 64, "PwgRaster");
-        writeIntBE(header, 276, 1);              // NumCopies = 1
-        writeIntBE(header, 280, 0);              // PageSize placeholder
-        writeIntBE(header, 348, dpi);            // HWResolution X
-        writeIntBE(header, 352, dpi);            // HWResolution Y
+        writeIntBE(header, 272, duplex ? 1 : 0); // Duplex (CUPS offset 272)
+        writeIntBE(header, 276, dpi);            // HWResolution X (offset 276)
+        writeIntBE(header, 280, dpi);            // HWResolution Y (offset 280)
+        writeIntBE(header, 340, 1);              // NumCopies = 1 (offset 340)
+        int ptW = Math.round(w * 72f / dpi);
+        int ptH = Math.round(h * 72f / dpi);
+        writeIntBE(header, 352, ptW);            // PageSize width in points (offset 352)
+        writeIntBE(header, 356, ptH);            // PageSize height in points (offset 356)
+        writeIntBE(header, 368, tumble ? 1 : 0); // Tumble (offset 368)
         writeIntBE(header, 372, w);              // Width in pixels
         writeIntBE(header, 376, h);              // Height in pixels
         writeIntBE(header, 384, bitsPerColor);   // BitsPerColor
@@ -142,17 +147,10 @@ public class PwgRasterEncoder {
         writeIntBE(header, 392, bytesPerLine);   // BytesPerLine
         writeIntBE(header, 396, 0);              // ColorOrder = chunky (0)
         writeIntBE(header, 400, colorSpace);     // ColorSpace = sRGB (19) / SGray (18)
-        writeIntBE(header, 420, totalPages);     // TotalPageCount
-        writeIntBE(header, 424, 1);              // CrossFeedTransform = 1
-        writeIntBE(header, 428, 1);              // FeedTransform = 1
-        writeIntBE(header, 468, duplex ? 1 : 0); // Duplex
-        writeIntBE(header, 472, tumble ? 1 : 0); // Tumble
-
-        // PageSize in points (1/72 inch) at offsets 356/360
-        int ptW = Math.round(w * 72f / dpi);
-        int ptH = Math.round(h * 72f / dpi);
-        writeIntBE(header, 356, ptW);
-        writeIntBE(header, 360, ptH);
+        writeIntBE(header, 420, bytesPerPixel);  // NumColors (1 = gray, 3 = RGB)
+        writeIntBE(header, 452, totalPages);     // TotalPageCount (PWG offset 452)
+        writeIntBE(header, 456, 1);              // CrossFeedTransform = 1 (offset 456)
+        writeIntBE(header, 460, 1);              // FeedTransform = 1 (offset 460)
 
         out.write(header);
 

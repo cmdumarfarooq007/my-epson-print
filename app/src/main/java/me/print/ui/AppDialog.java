@@ -307,7 +307,8 @@ public final class AppDialog {
                 window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
                 window.setElevation(10f * d);
                 card.post(() -> {
-                    if (card.getHeight() > maxHeight && window != null) {
+                    if (dialog.isShowing() && !activity.isFinishing() && !activity.isDestroyed()
+                            && card.getHeight() > maxHeight && window != null) {
                         window.setLayout(width, maxHeight);
                     }
                 });

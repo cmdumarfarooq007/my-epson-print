@@ -75,7 +75,7 @@ public class FriendlyError {
 
     public static void show(Activity activity, String rawError,
                             String actionLabel, Runnable onAction) {
-        if (activity == null || activity.isFinishing()) return;
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         Described d = describe(rawError);
 
         AppDialog.Builder builder = new AppDialog.Builder(activity)

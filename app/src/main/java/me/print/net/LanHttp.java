@@ -39,6 +39,9 @@ public class LanHttp {
     public static HttpURLConnection openConnection(String urlStr, String pinKey) throws IOException {
         URL url = new URL(urlStr);
         String host = url.getHost();
+        if (host == null || host.isEmpty()) {
+            throw new IOException("Invalid URL host: " + urlStr);
+        }
         String resolvedKey = (pinKey != null && !pinKey.trim().isEmpty())
                 ? pinKey.trim().toLowerCase()
                 : host.toLowerCase();
@@ -56,7 +59,14 @@ public class LanHttp {
         try {
             URL orig = new URL(originalUrl);
             URL redir = new URL(orig, redirectUrl);
-            return orig.getHost().equalsIgnoreCase(redir.getHost());
+            String origProto = orig.getProtocol().toLowerCase();
+            String redirProto = redir.getProtocol().toLowerCase();
+            if (!"http".equals(redirProto) && !"https".equals(redirProto)) return false;
+            // Disallow silent HTTPS -> HTTP downgrade on redirects
+            if ("https".equals(origProto) && !"https".equals(redirProto)) return false;
+            String origHost = orig.getHost();
+            String redirHost = redir.getHost();
+            return origHost != null && redirHost != null && origHost.equalsIgnoreCase(redirHost);
         } catch (Exception e) {
             return false;
         }
@@ -68,13 +78,18 @@ public class LanHttp {
         if (lower.endsWith(".local")) return true;
         try {
             InetAddress addr = InetAddress.getByName(host);
+            byte[] b = addr.getAddress();
+            boolean isIpv6Ula = b != null && b.length == 16 && (b[0] & 0xFE) == 0xFC;
             return addr.isSiteLocalAddress()
                     || addr.isLinkLocalAddress()
-                    || addr.isLoopbackAddress();
+                    || addr.isLoopbackAddress()
+                    || isIpv6Ula;
         } catch (Exception e) {
             return lower.startsWith("192.168.")
                     || lower.startsWith("10.")
-                    || lower.startsWith("169.254.");
+                    || lower.startsWith("127.")
+                    || lower.startsWith("169.254.")
+                    || lower.matches("^172\\.(1[6-9]|2[0-9]|3[0-1])\\..*");
         }
     }
 

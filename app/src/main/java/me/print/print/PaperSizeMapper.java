@@ -47,7 +47,7 @@ public final class PaperSizeMapper {
         addKnown("na_legal_8.5x14in", "Legal 8 1/2 x 14 in", 612, 1008);
         addKnown("na_letter_8.5x11in", "Letter 8 1/2 x 11 in", 612, 792);
         addKnown("jis_b5_182x257mm", "B5 182 x 257 mm", 516, 729);
-        addKnown("iso_b5_176x250mm", "B5 182 x 257 mm", 499, 709);
+        addKnown("iso_b5_176x250mm", "B5 (ISO) 176 x 250 mm", 499, 709);
         addKnown("jis_b6_128x182mm", "B6 128 x 182 mm", 363, 516);
         addKnown("oe_photo-l_3.5x5in", "3.5 x 5 in / 89 x 127 mm", 252, 360);
         addKnown("jpn_hagaki_100x148mm", "Post Card 100 x 148 mm", 283, 420);
@@ -152,7 +152,7 @@ public final class PaperSizeMapper {
     public static int legacyPaperIndex(String mediaKeyword) {
         if (mediaKeyword == null) return 0;
         String l = mediaKeyword.toLowerCase(Locale.US);
-        if (l.contains("letter")) return 1;
+        if (l.startsWith("na_letter") || l.contains("_letter_")) return 1;
         if (l.contains("4x6")) return 2;
         return 0;
     }

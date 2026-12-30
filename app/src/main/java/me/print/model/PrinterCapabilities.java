@@ -85,6 +85,12 @@ public class PrinterCapabilities implements Serializable {
             }
         }
 
+        // Unconditionally clamp indices so callers never hit ArrayIndexOutOfBoundsException
+        s.mediaTypeIdx = Math.max(0, Math.min(2, s.mediaTypeIdx));
+        s.paperSourceIdx = Math.max(0, Math.min(2, s.paperSourceIdx));
+        s.qualityIdx = Math.max(0, Math.min(2, s.qualityIdx));
+        s.duplexIdx = Math.max(0, Math.min(2, s.duplexIdx));
+
         // Paper Size (prefer dynamic mediaKeyword from printer's supportedMedia)
         if (fromPrinter && !supportedMedia.isEmpty()) {
             List<me.print.print.PaperSizeMapper.PaperOption> options =
@@ -113,7 +119,7 @@ public class PrinterCapabilities implements Serializable {
 
     public boolean supportsPaperIndex(int paperIdx) {
         if (!fromPrinter || supportedMedia.isEmpty()) return true;
-        String needle = paperIdx == 1 ? "letter" : (paperIdx == 2 ? "4x6" : "a4");
+        String needle = paperIdx == 1 ? "_letter_" : (paperIdx == 2 ? "4x6" : "_a4_");
         for (String m : supportedMedia) {
             if (m != null && m.toLowerCase().contains(needle)) return true;
         }

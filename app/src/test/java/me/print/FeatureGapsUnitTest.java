@@ -190,4 +190,48 @@ public class FeatureGapsUnitTest {
                 "Platen", "RGB24", 300, "image/jpeg", true);
         assertFalse(platenXml.contains("<scan:Duplex>true</scan:Duplex>"));
     }
+
+    @Test
+    public void lanHttp_blocksHttpsDowngradeAndNonHttpRedirects() {
+        assertTrue(me.print.net.LanHttp.isSameHostRedirect(
+                "http://192.168.223.1:631/ipp/print", "https://192.168.223.1:443/ipp/print"));
+        assertFalse(me.print.net.LanHttp.isSameHostRedirect(
+                "https://192.168.223.1:443/ipp/print", "http://192.168.223.1:631/ipp/print"));
+        assertFalse(me.print.net.LanHttp.isSameHostRedirect(
+                "http://192.168.223.1:80/a", "ftp://192.168.223.1/b"));
+        assertFalse(me.print.net.LanHttp.isPrivateLanHost(null));
+        assertTrue(me.print.net.LanHttp.isPrivateLanHost("fd00::1"));
+    }
+
+    @Test
+    public void officeConverter_handlesSelfClosingCellsAndInlineStr() {
+        List<String> shared = Arrays.asList("First", "Second");
+        String sheetXml = "<worksheet><sheetData><row>"
+                + "<c r=\"A1\" s=\"1\"/>"
+                + "<c r=\"B1\" t=\"s\"><v>1</v></c>"
+                + "<c r=\"C1\" t=\"inlineStr\"><is><t>Inline Text</t></is></c>"
+                + "</row></sheetData></worksheet>";
+        List<OfficeConverter.TextBlock> blocks = OfficeConverter.parseXlsxSheetBlocks(sheetXml, shared);
+        assertEquals(1, blocks.size());
+        assertTrue(blocks.get(0).text.contains("Second"));
+        assertTrue(blocks.get(0).text.contains("Inline Text"));
+    }
+
+    @Test
+    public void snmpClient_parsesRequestId() {
+        byte[] req = me.print.net.SnmpClient.buildGetRequest("public",
+                new int[]{1, 3, 6, 1, 2, 1, 43, 11, 1, 1, 6, 1, 1}, 123);
+        // Flip GetRequest (0xA0) to GetResponse (0xA2) to verify request-id extraction
+        for (int i = 0; i < req.length; i++) {
+            if ((req[i] & 0xFF) == 0xA0) { req[i] = (byte) 0xA2; break; }
+        }
+        assertEquals(Integer.valueOf(123), me.print.net.SnmpClient.parseRequestId(req, req.length));
+    }
+
+    @Test
+    public void paperSizeMapper_govtLetterIsNotStandardLetter() {
+        assertEquals(1, me.print.print.PaperSizeMapper.legacyPaperIndex("na_letter_8.5x11in"));
+        assertEquals(0, me.print.print.PaperSizeMapper.legacyPaperIndex("na_govt-letter_8x10in"));
+        assertEquals(2, me.print.print.PaperSizeMapper.legacyPaperIndex("na_index-4x6_4x6in"));
+    }
 }

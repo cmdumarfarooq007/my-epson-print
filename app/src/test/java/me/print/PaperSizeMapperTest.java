@@ -73,9 +73,10 @@ public class PaperSizeMapperTest {
                 "iso_b5_176x250mm",
                 "custom_max_215.9x1200mm"
         ));
-        assertEquals(2, list.size());
+        assertEquals(3, list.size());
         assertEquals("A4 210 x 297 mm", list.get(0).label);
         assertEquals("B5 182 x 257 mm", list.get(1).label);
+        assertEquals("B5 (ISO) 176 x 250 mm", list.get(2).label);
 
         List<PaperSizeMapper.PaperOption> fallback = PaperSizeMapper.fromSupportedMedia(Arrays.asList("custom_min_1x1mm"));
         assertEquals(3, fallback.size());

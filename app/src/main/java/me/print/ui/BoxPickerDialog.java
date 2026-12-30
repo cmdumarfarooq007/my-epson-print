@@ -40,9 +40,10 @@ public final class BoxPickerDialog {
 
     private BoxPickerDialog() {}
 
-    public static void show(Activity activity, String title, String[] options,
-                            int selectedIndex, OnPickListener listener) {
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+    public static Dialog show(Activity activity, String title, String[] options,
+                              int selectedIndex, OnPickListener listener) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()
+                || options == null || options.length == 0) return null;
 
         float d = activity.getResources().getDisplayMetrics().density;
         final Dialog dialog = new Dialog(activity);
@@ -164,11 +165,13 @@ public final class BoxPickerDialog {
             window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
             window.setElevation(10f * d);
             card.post(() -> {
-                if (card.getHeight() > maxHeight && window != null) {
+                if (dialog.isShowing() && !activity.isFinishing() && !activity.isDestroyed()
+                        && card.getHeight() > maxHeight && window != null) {
                     window.setLayout(width, maxHeight);
                 }
             });
         }
         dialog.show();
+        return dialog;
     }
 }

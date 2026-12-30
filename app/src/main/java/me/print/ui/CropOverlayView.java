@@ -78,10 +78,10 @@ public class CropOverlayView extends View {
         if (boundsRect.width() <= 0 || boundsRect.height() <= 0) {
             return new RectF(0f, 0f, 1f, 1f);
         }
-        float l = Math.max(0f, Math.min(1f, (cropRect.left - boundsRect.left) / boundsRect.width()));
-        float t = Math.max(0f, Math.min(1f, (cropRect.top - boundsRect.top) / boundsRect.height()));
-        float r = Math.max(l + 0.05f, Math.min(1f, (cropRect.right - boundsRect.left) / boundsRect.width()));
-        float b = Math.max(t + 0.05f, Math.min(1f, (cropRect.bottom - boundsRect.top) / boundsRect.height()));
+        float l = Math.max(0f, Math.min(0.95f, (cropRect.left - boundsRect.left) / boundsRect.width()));
+        float t = Math.max(0f, Math.min(0.95f, (cropRect.top - boundsRect.top) / boundsRect.height()));
+        float r = Math.min(1f, Math.max(l + 0.05f, (cropRect.right - boundsRect.left) / boundsRect.width()));
+        float b = Math.min(1f, Math.max(t + 0.05f, (cropRect.bottom - boundsRect.top) / boundsRect.height()));
         return new RectF(l, t, r, b);
     }
 
@@ -140,18 +140,20 @@ public class CropOverlayView extends View {
                 if (activeHandle == HANDLE_NONE) return false;
                 float cx = Math.max(boundsRect.left, Math.min(boundsRect.right, x));
                 float cy = Math.max(boundsRect.top, Math.min(boundsRect.bottom, y));
+                float minW = Math.min(minSizePx, boundsRect.width() * 0.9f);
+                float minH = Math.min(minSizePx, boundsRect.height() * 0.9f);
                 if (activeHandle == HANDLE_TL) {
-                    cropRect.left = Math.min(cx, cropRect.right - minSizePx);
-                    cropRect.top = Math.min(cy, cropRect.bottom - minSizePx);
+                    cropRect.left = Math.max(boundsRect.left, Math.min(cx, cropRect.right - minW));
+                    cropRect.top = Math.max(boundsRect.top, Math.min(cy, cropRect.bottom - minH));
                 } else if (activeHandle == HANDLE_TR) {
-                    cropRect.right = Math.max(cx, cropRect.left + minSizePx);
-                    cropRect.top = Math.min(cy, cropRect.bottom - minSizePx);
+                    cropRect.right = Math.min(boundsRect.right, Math.max(cx, cropRect.left + minW));
+                    cropRect.top = Math.max(boundsRect.top, Math.min(cy, cropRect.bottom - minH));
                 } else if (activeHandle == HANDLE_BL) {
-                    cropRect.left = Math.min(cx, cropRect.right - minSizePx);
-                    cropRect.bottom = Math.max(cy, cropRect.top + minSizePx);
+                    cropRect.left = Math.max(boundsRect.left, Math.min(cx, cropRect.right - minW));
+                    cropRect.bottom = Math.min(boundsRect.bottom, Math.max(cy, cropRect.top + minH));
                 } else if (activeHandle == HANDLE_BR) {
-                    cropRect.right = Math.max(cx, cropRect.left + minSizePx);
-                    cropRect.bottom = Math.max(cy, cropRect.top + minSizePx);
+                    cropRect.right = Math.min(boundsRect.right, Math.max(cx, cropRect.left + minW));
+                    cropRect.bottom = Math.min(boundsRect.bottom, Math.max(cy, cropRect.top + minH));
                 }
                 invalidate();
                 return true;
@@ -165,11 +167,17 @@ public class CropOverlayView extends View {
     }
 
     private int findHandle(float x, float y) {
-        if (dist(x, y, cropRect.left, cropRect.top) <= touchRadiusPx) return HANDLE_TL;
-        if (dist(x, y, cropRect.right, cropRect.top) <= touchRadiusPx) return HANDLE_TR;
-        if (dist(x, y, cropRect.left, cropRect.bottom) <= touchRadiusPx) return HANDLE_BL;
-        if (dist(x, y, cropRect.right, cropRect.bottom) <= touchRadiusPx) return HANDLE_BR;
-        return HANDLE_NONE;
+        int best = HANDLE_NONE;
+        float bestDist = touchRadiusPx;
+        float dTL = dist(x, y, cropRect.left, cropRect.top);
+        if (dTL <= bestDist) { bestDist = dTL; best = HANDLE_TL; }
+        float dTR = dist(x, y, cropRect.right, cropRect.top);
+        if (dTR <= bestDist) { bestDist = dTR; best = HANDLE_TR; }
+        float dBL = dist(x, y, cropRect.left, cropRect.bottom);
+        if (dBL <= bestDist) { bestDist = dBL; best = HANDLE_BL; }
+        float dBR = dist(x, y, cropRect.right, cropRect.bottom);
+        if (dBR <= bestDist) { best = HANDLE_BR; }
+        return best;
     }
 
     private float dist(float x1, float y1, float x2, float y2) {

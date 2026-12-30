@@ -289,6 +289,7 @@ public class ScanActivity extends AppCompatActivity {
 
     private void moveActivePage(int delta) {
         if (scannedPageFiles.size() <= 1) return;
+        exitCropMode();
         int target = activePageIdx + delta;
         if (target < 0 || target >= scannedPageFiles.size()) return;
         Collections.swap(scannedPageFiles, activePageIdx, target);
@@ -301,8 +302,12 @@ public class ScanActivity extends AppCompatActivity {
 
     private void deleteActivePage() {
         if (scannedPageFiles.isEmpty()) return;
+        exitCropMode();
         if (scannedPageFiles.size() == 1) {
             clearPageFiles();
+            lastScanFile = null;
+            lastScanBitmap = null;
+            lastScanMime = "image/jpeg";
             imgScanned.setImageDrawable(null);
             imgScanned.setVisibility(View.GONE);
             txtScanPrompt.setVisibility(View.VISIBLE);
@@ -316,6 +321,11 @@ public class ScanActivity extends AppCompatActivity {
             if (t != null && !t.isRecycled()) t.recycle();
         }
         if (activePageIdx >= scannedPageFiles.size()) activePageIdx = scannedPageFiles.size() - 1;
+        if (scannedPageFiles.size() == 1 && scanSettings.formatIdx == 0) {
+            lastScanMime = "image/jpeg";
+        }
+        lastScanBitmap = null;
+        setActionIconsEnabled(false);
         loadActivePagePreview();
         renderPageStrip();
     }
@@ -720,27 +730,44 @@ public class ScanActivity extends AppCompatActivity {
     }
 
     private void saveWithOptions(String baseName, boolean asPdf, boolean multipleJpegs) {
+        final List<File> pagesSnapshot = new ArrayList<>(scannedPageFiles);
         executor.execute(() -> {
             try {
                 if (multipleJpegs) {
+                    String safeBase = baseName.replaceAll("[^a-zA-Z0-9._-]", "_").trim();
+                    if (safeBase.isEmpty()) safeBase = "Scan_" + new SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(new Date());
                     int saved = 0;
-                    for (int i = 0; i < scannedPageFiles.size(); i++) {
-                        String fileName = baseName + "_page" + (i + 1) + ".jpg";
-                        writeToDownloads(scannedPageFiles.get(i), fileName, "image/jpeg");
+                    for (int i = 0; i < pagesSnapshot.size(); i++) {
+                        String fileName = safeBase + "_page" + (i + 1) + ".jpg";
+                        writeToDownloads(pagesSnapshot.get(i), fileName, "image/jpeg");
                         saved++;
                     }
                     final int count = saved;
-                    mainHandler.post(() -> Toast.makeText(this,
-                            "Saved " + count + " JPEGs to Downloads/MyEpsonPrint", Toast.LENGTH_LONG).show());
+                    mainHandler.post(() -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            Toast.makeText(this, "Saved " + count + " JPEGs to Downloads/MyEpsonPrint", Toast.LENGTH_LONG).show();
+                        }
+                    });
                 } else {
                     File export = buildExportFile(baseName, asPdf);
+                    String safeBase = baseName.replaceAll("[^a-zA-Z0-9._-]", "_").trim();
+                    if (safeBase.isEmpty()) safeBase = "Scan_" + new SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(new Date());
+                    String ext = asPdf ? ".pdf" : ".jpg";
+                    String displayName = safeBase.endsWith(ext) ? safeBase : (safeBase + ext);
                     String mime = asPdf ? "application/pdf" : "image/jpeg";
-                    writeToDownloads(export, export.getName(), mime);
-                    mainHandler.post(() -> Toast.makeText(this,
-                            "Saved to Downloads/MyEpsonPrint/" + export.getName(), Toast.LENGTH_LONG).show());
+                    writeToDownloads(export, displayName, mime);
+                    mainHandler.post(() -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            Toast.makeText(this, "Saved to Downloads/MyEpsonPrint/" + displayName, Toast.LENGTH_LONG).show();
+                        }
+                    });
                 }
             } catch (Exception e) {
-                mainHandler.post(() -> Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                mainHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                });
             }
         });
     }
@@ -827,7 +854,9 @@ public class ScanActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        mainHandler.removeCallbacksAndMessages(null);
         clearPageFiles();
+        lastScanBitmap = null;
         executor.shutdownNow();
     }
 }

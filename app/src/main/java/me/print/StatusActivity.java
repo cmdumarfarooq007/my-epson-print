@@ -116,7 +116,7 @@ public class StatusActivity extends AppCompatActivity {
                 LocalPrefs.updatePrinterMetadata(this, target);
             }
             mainHandler.post(() -> {
-                if (isFinishing()) return;
+                if (isFinishing() || isDestroyed() || target != printer) return;
                 if (!st.ok) {
                     me.print.ui.FriendlyError.Described d = me.print.ui.FriendlyError.describe(st.errorMessage);
                     txtStatusState.setText(d.title);
@@ -153,16 +153,20 @@ public class StatusActivity extends AppCompatActivity {
                 for (PrinterInfo.InkLevel ink : st.inkLevels) {
                     if (ink.isWaste) {
                         foundMaintBox = true;
-                        if (ink.level < 0 && ink.level != -3) {
+                        if (ink.level == -3) {
+                            TextView ok = new TextView(this);
+                            ok.setText("OK (exact % not reported)");
+                            ok.setTextColor(Color.parseColor("#15803D"));
+                            ok.setPadding(16, 16, 16, 16);
+                            layoutMaintBox.addView(ok);
+                        } else if (ink.level < 0) {
                             TextView unk = new TextView(this);
                             unk.setText("Service life not reported by printer.");
-                            unk.setTextColor(Color.parseColor("#8E959E"));
+                            unk.setTextColor(Color.parseColor("#5F6B7A"));
                             unk.setPadding(16, 16, 16, 16);
                             layoutMaintBox.addView(unk);
                         } else {
-                            // IPP marker-levels for waste-ink is remaining service life (or 100-used);
-                            // clamp cleanly and show exact percentage so it's never misleading.
-                            int pct = ink.level == -3 ? 100 : Math.max(0, Math.min(100, ink.level));
+                            int pct = Math.max(0, Math.min(100, ink.level));
                             addSplitBar(layoutMaintBox, pct + "%", pct, "#B59E49");
                         }
                     } else {
@@ -230,8 +234,22 @@ public class StatusActivity extends AppCompatActivity {
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.56f);
         row.addView(gauge, glp);
 
-        int pct = level == -3 ? 100 : Math.max(0, Math.min(100, level));
-        if (pct > 0) {
+        int pct = level < 0 ? 0 : Math.max(0, Math.min(100, level));
+        if (level == -3) {
+            TextView note = new TextView(this);
+            note.setText("OK");
+            note.setTextColor(Color.parseColor("#15803D"));
+            note.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            note.setPadding((int) (8 * d), 0, 0, 0);
+            gauge.addView(note);
+        } else if (level < 0) {
+            TextView note = new TextView(this);
+            note.setText("Unknown");
+            note.setTextColor(Color.parseColor("#5F6B7A"));
+            note.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            note.setPadding((int) (8 * d), 0, 0, 0);
+            gauge.addView(note);
+        } else if (pct > 0) {
             LinearLayout fillWrap = new LinearLayout(this);
             fillWrap.setOrientation(LinearLayout.HORIZONTAL);
             fillWrap.setWeightSum(100f);
@@ -340,7 +358,7 @@ public class StatusActivity extends AppCompatActivity {
 
             final String report = sb.toString();
             mainHandler.post(() -> {
-                if (isFinishing()) return;
+                if (isFinishing() || isDestroyed() || target != printer) return;
                 AppDialog.confirm(
                         this,
                         "Connection Diagnostics",
@@ -392,8 +410,12 @@ public class StatusActivity extends AppCompatActivity {
                         "Close",
                         "Open Printer Web Page",
                         () -> {
-                            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(webUrl));
-                            startActivity(i);
+                            try {
+                                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(webUrl));
+                                startActivity(i);
+                            } catch (Exception e) {
+                                Toast.makeText(this, "No browser app found", Toast.LENGTH_SHORT).show();
+                            }
                         });
             });
         });

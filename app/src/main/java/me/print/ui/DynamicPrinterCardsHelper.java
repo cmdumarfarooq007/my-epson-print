@@ -73,12 +73,24 @@ public final class DynamicPrinterCardsHelper {
             return;
         }
 
-        // 2+ live printers: side-by-side equal-weight cards
-        int showCount = Math.min(2, livePrinters.size());
+        // 2+ live printers: ensure activePrinter is always included first
+        List<PrinterInfo> ordered = new ArrayList<>(livePrinters);
+        if (activePrinter != null) {
+            for (int i = 0; i < ordered.size(); i++) {
+                if (activePrinter.getUniqueKey().equals(ordered.get(i).getUniqueKey())) {
+                    if (i > 0) {
+                        PrinterInfo act = ordered.remove(i);
+                        ordered.add(0, act);
+                    }
+                    break;
+                }
+            }
+        }
+        int showCount = Math.min(2, ordered.size());
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < showCount; i++) {
-            PrinterInfo p = livePrinters.get(i);
+            PrinterInfo p = ordered.get(i);
             boolean isActive = activePrinter != null && activePrinter.getUniqueKey().equals(p.getUniqueKey());
             if (activePrinter == null && i == 0) isActive = true;
             PrinterInfo.PrinterStatus st = statusMap != null ? statusMap.get(p.getUniqueKey()) : null;
@@ -288,7 +300,11 @@ public final class DynamicPrinterCardsHelper {
             root.addView(inkRow);
         } else {
             TextView footer = new TextView(activity);
-            footer.setText(isActive ? "Checking ink..." : "Tap to switch");
+            if (isActive) {
+                footer.setText(st != null && !st.ok ? "Offline · Tap to retry" : "Checking ink...");
+            } else {
+                footer.setText("Tap to switch");
+            }
             footer.setTextColor(COLOR_MUTED);
             footer.setTextSize(11.5f);
             footer.setGravity(Gravity.CENTER);
@@ -429,6 +445,6 @@ public final class DynamicPrinterCardsHelper {
         if (p.wifiSsid != null && !p.wifiSsid.isEmpty()) {
             return new StatusMeta("● Nearby", COLOR_BLUE);
         }
-        return new StatusMeta(isActive ? "● Checking..." : "● Online", COLOR_MUTED);
+        return new StatusMeta("● Checking...", COLOR_MUTED);
     }
 }

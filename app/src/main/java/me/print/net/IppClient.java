@@ -482,8 +482,12 @@ public class IppClient {
                     URL resolved = new URL(new URL(urlStr), loc);
                     byte[] res = postIppFileWithUpgrade(printer, resolved.toString(), header, documentFile,
                             connectTimeout, readTimeout, false, progress, cancelled, activeConn);
-                    printer.ippUseTls = "https".equalsIgnoreCase(resolved.getProtocol());
-                    if (resolved.getPort() > 0) printer.ippPort = resolved.getPort();
+                    boolean isHttps = "https".equalsIgnoreCase(resolved.getProtocol());
+                    printer.ippUseTls = isHttps;
+                    int rp = resolved.getPort();
+                    printer.ippPort = rp > 0 ? rp : (isHttps ? 443 : 80);
+                    String rPath = resolved.getPath();
+                    if (rPath != null && !rPath.isEmpty()) printer.ippPath = rPath;
                     return res;
                 }
             }
@@ -959,8 +963,12 @@ public class IppClient {
                     }
                     URL resolved = new URL(new URL(urlStr), loc);
                     byte[] res = postIppWithUpgrade(printer, resolved.toString(), payload, connectTimeout, readTimeout, false, progress, cancelled, activeConn);
-                    printer.ippUseTls = "https".equalsIgnoreCase(resolved.getProtocol());
-                    if (resolved.getPort() > 0) printer.ippPort = resolved.getPort();
+                    boolean isHttps = "https".equalsIgnoreCase(resolved.getProtocol());
+                    printer.ippUseTls = isHttps;
+                    int rp = resolved.getPort();
+                    printer.ippPort = rp > 0 ? rp : (isHttps ? 443 : 80);
+                    String rPath = resolved.getPath();
+                    if (rPath != null && !rPath.isEmpty()) printer.ippPath = rPath;
                     return res;
                 }
             }
@@ -981,8 +989,8 @@ public class IppClient {
     }
 
     private static void writeStringAttr(DataOutputStream out, byte tag, String name, String val) throws IOException {
-        byte[] nb = name.getBytes(StandardCharsets.UTF_8);
-        byte[] vb = val.getBytes(StandardCharsets.UTF_8);
+        byte[] nb = (name == null ? "" : name).getBytes(StandardCharsets.UTF_8);
+        byte[] vb = (val == null ? "" : val).getBytes(StandardCharsets.UTF_8);
         out.writeByte(tag);
         out.writeShort(nb.length);
         out.write(nb);
@@ -1060,6 +1068,10 @@ public class IppClient {
 
     private static IppResponse parseResponse(byte[] data) throws IOException {
         IppResponse res = new IppResponse();
+        if (data == null || data.length < 8) {
+            res.statusCode = 0x0500;
+            return res;
+        }
         DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(data));
         in.readUnsignedByte();
         in.readUnsignedByte();
@@ -1077,12 +1089,14 @@ public class IppClient {
             if (in.available() < 2) break;
             int nameLen = in.readUnsignedShort();
             if (nameLen > 0) {
+                if (in.available() < nameLen) break;
                 byte[] nb = new byte[nameLen];
                 in.readFully(nb);
                 lastName = new String(nb, StandardCharsets.UTF_8);
             }
             if (in.available() < 2) break;
             int valLen = in.readUnsignedShort();
+            if (valLen < 0 || in.available() < valLen) break;
             byte[] vb = new byte[valLen];
             in.readFully(vb);
 
@@ -1101,10 +1115,19 @@ public class IppClient {
                     || tag == VAL_CHARSET || tag == VAL_NATURAL_LANG || tag == VAL_MIME) {
                 String s = new String(vb, StandardCharsets.UTF_8);
                 res.strings.computeIfAbsent(lastName, k -> new ArrayList<>()).add(s);
-            } else if (tag == 0x41 || tag == 0x35 || tag == 0x36) {
+            } else if (tag == 0x35 || tag == 0x36) {
+                // textWithLanguage / nameWithLanguage: [2B langLen][lang][2B textLen][text]
                 if (valLen >= 4) {
-                    String s = new String(vb, StandardCharsets.UTF_8);
-                    res.strings.computeIfAbsent(lastName, k -> new ArrayList<>()).add(s);
+                    int langLen = ((vb[0] & 0xFF) << 8) | (vb[1] & 0xFF);
+                    int textLenOff = 2 + langLen;
+                    if (textLenOff + 2 <= valLen) {
+                        int textLen = ((vb[textLenOff] & 0xFF) << 8) | (vb[textLenOff + 1] & 0xFF);
+                        int textOff = textLenOff + 2;
+                        if (textOff + textLen <= valLen) {
+                            String s = new String(vb, textOff, textLen, StandardCharsets.UTF_8);
+                            res.strings.computeIfAbsent(lastName, k -> new ArrayList<>()).add(s);
+                        }
+                    }
                 }
             }
         }

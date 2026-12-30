@@ -152,7 +152,7 @@ public final class OfficeConverter {
     public static List<TextBlock> parseDocxBlocks(String xml) {
         List<TextBlock> out = new ArrayList<>();
         if (xml == null || xml.isEmpty()) return out;
-        Pattern pPat = Pattern.compile("<w:p[\\s>].*?</w:p>", Pattern.DOTALL);
+        Pattern pPat = Pattern.compile("<w:p\\b[^>]*?(?<!/)>.*?</w:p>", Pattern.DOTALL);
         Pattern tPat = Pattern.compile("<w:t[^>]*>(.*?)</w:t>", Pattern.DOTALL);
         Matcher pm = pPat.matcher(xml);
         while (pm.find()) {
@@ -193,8 +193,9 @@ public final class OfficeConverter {
         List<TextBlock> out = new ArrayList<>();
         if (xml == null || xml.isEmpty()) return out;
         Pattern rowPat = Pattern.compile("<row[^>]*>(.*?)</row>", Pattern.DOTALL);
-        Pattern cellPat = Pattern.compile("<c([^>]*)>(.*?)</c>", Pattern.DOTALL);
+        Pattern cellPat = Pattern.compile("<c\\b([^>]*?)(?<!/)>(.*?)</c>", Pattern.DOTALL);
         Pattern valPat = Pattern.compile("<v[^>]*>(.*?)</v>", Pattern.DOTALL);
+        Pattern tPat = Pattern.compile("<t[^>]*>(.*?)</t>", Pattern.DOTALL);
         Matcher rm = rowPat.matcher(xml);
         while (rm.find()) {
             List<String> cols = new ArrayList<>();
@@ -202,14 +203,21 @@ public final class OfficeConverter {
             while (cm.find()) {
                 String attrs = cm.group(1);
                 String body = cm.group(2);
+                String raw = "";
                 Matcher vm = valPat.matcher(body);
-                if (!vm.find()) continue;
-                String raw = unescapeXml(vm.group(1)).trim();
-                if (attrs.contains("t=\"s\"") && sharedStrings != null) {
-                    try {
-                        int idx = Integer.parseInt(raw);
-                        if (idx >= 0 && idx < sharedStrings.size()) raw = sharedStrings.get(idx);
-                    } catch (Exception ignored) {}
+                if (vm.find()) {
+                    raw = unescapeXml(vm.group(1)).trim();
+                    if (attrs.contains("t=\"s\"") && sharedStrings != null) {
+                        try {
+                            int idx = Integer.parseInt(raw);
+                            if (idx >= 0 && idx < sharedStrings.size()) raw = sharedStrings.get(idx);
+                        } catch (Exception ignored) {}
+                    }
+                } else if (attrs.contains("t=\"inlineStr\"")) {
+                    StringBuilder sb = new StringBuilder();
+                    Matcher tm = tPat.matcher(body);
+                    while (tm.find()) sb.append(unescapeXml(tm.group(1)));
+                    raw = sb.toString().trim();
                 }
                 if (!raw.isEmpty()) cols.add(raw);
             }
@@ -259,7 +267,8 @@ public final class OfficeConverter {
         canvas.drawColor(Color.WHITE);
         float y = margin + 16f;
 
-        for (TextBlock block : blocks) {
+        for (int bi = 0; bi < blocks.size(); bi++) {
+            TextBlock block = blocks.get(bi);
             Paint paint = block.heading ? headPaint : bodyPaint;
             float lineH = block.heading ? 22f : 16f;
             List<String> lines = wrapText(block.text, paint, maxW);
@@ -276,7 +285,7 @@ public final class OfficeConverter {
                 y += lineH;
             }
             y += block.heading ? 6f : 4f;
-            if (block.pageBreakAfter) {
+            if (block.pageBreakAfter && bi < blocks.size() - 1) {
                 doc.finishPage(page);
                 pageNum++;
                 page = doc.startPage(new PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create());
@@ -314,7 +323,21 @@ public final class OfficeConverter {
             } else {
                 if (cur.length() > 0) lines.add(cur.toString());
                 cur.setLength(0);
-                cur.append(w);
+                if (paint.measureText(w) <= maxW) {
+                    cur.append(w);
+                } else {
+                    StringBuilder chunk = new StringBuilder();
+                    for (int ci = 0; ci < w.length(); ci++) {
+                        char ch = w.charAt(ci);
+                        String cand = chunk.toString() + ch;
+                        if (chunk.length() > 0 && paint.measureText(cand) > maxW) {
+                            lines.add(chunk.toString());
+                            chunk.setLength(0);
+                        }
+                        chunk.append(ch);
+                    }
+                    cur.append(chunk);
+                }
             }
         }
         if (cur.length() > 0) lines.add(cur.toString());

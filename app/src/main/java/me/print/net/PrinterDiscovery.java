@@ -37,7 +37,8 @@ public class PrinterDiscovery {
     private boolean isResolving = false;
     private Runnable resolveTimeoutRunnable = null;
     private WifiManager.MulticastLock multicastLock;
-    private boolean running = false;
+    private volatile boolean running = false;
+    private final java.util.concurrent.atomic.AtomicInteger scanGen = new java.util.concurrent.atomic.AtomicInteger(0);
 
     private static final class PendingResolve {
         final NsdServiceInfo service;
@@ -60,7 +61,10 @@ public class PrinterDiscovery {
 
     public void start(long durationMs, Callback cb) {
         stop();
-        found.clear();
+        final int gen = scanGen.incrementAndGet();
+        synchronized (found) {
+            found.clear();
+        }
         running = true;
 
         try {
@@ -72,12 +76,13 @@ public class PrinterDiscovery {
             }
         } catch (Exception ignored) {}
 
-        startServiceDiscovery("_ipp._tcp.", false, false, cb);
-        startServiceDiscovery("_ipps._tcp.", false, true, cb);
-        startServiceDiscovery("_uscan._tcp.", true, false, cb);
-        startServiceDiscovery("_uscans._tcp.", true, true, cb);
+        startServiceDiscovery("_ipp._tcp.", false, false, cb, gen);
+        startServiceDiscovery("_ipps._tcp.", false, true, cb, gen);
+        startServiceDiscovery("_uscan._tcp.", true, false, cb, gen);
+        startServiceDiscovery("_uscans._tcp.", true, true, cb, gen);
 
         mainHandler.postDelayed(() -> {
+            if (scanGen.get() != gen) return;
             List<PrinterInfo> snapshot;
             synchronized (found) {
                 snapshot = new ArrayList<>(found.values());
@@ -89,6 +94,7 @@ public class PrinterDiscovery {
 
     public void stop() {
         running = false;
+        scanGen.incrementAndGet();
         mainHandler.removeCallbacksAndMessages(null);
         synchronized (resolveQueue) {
             resolveQueue.clear();
@@ -107,18 +113,18 @@ public class PrinterDiscovery {
         }
     }
 
-    private void startServiceDiscovery(String serviceType, boolean isScan, boolean useTls, Callback cb) {
+    private void startServiceDiscovery(String serviceType, boolean isScan, boolean useTls, Callback cb, int gen) {
         NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
             @Override public void onDiscoveryStarted(String regType) {}
             @Override public void onServiceFound(NsdServiceInfo service) {
-                if (!running || service == null) return;
+                if (!running || scanGen.get() != gen || service == null) return;
                 String dedupKey = (service.getServiceType() == null ? "" : service.getServiceType())
                         + "|" + (service.getServiceName() == null ? "" : service.getServiceName());
                 synchronized (resolveQueue) {
                     if (!queuedKeys.add(dedupKey)) return;
                     resolveQueue.addLast(new PendingResolve(service, isScan, useTls, cb));
                 }
-                drainNextResolve();
+                drainNextResolve(gen);
             }
             @Override public void onServiceLost(NsdServiceInfo service) {}
             @Override public void onDiscoveryStopped(String serviceType) {}
@@ -131,14 +137,8 @@ public class PrinterDiscovery {
         } catch (Exception ignored) {}
     }
 
-    private void drainNextResolve() {
+    private void drainNextResolve(int gen) {
         final PendingResolve next;
-        synchronized (resolveQueue) {
-            if (!running || isResolving) return;
-            next = resolveQueue.pollFirst();
-            if (next == null) return;
-            isResolving = true;
-        }
         final boolean[] finished = new boolean[]{false};
         final Runnable finishAndNext = () -> {
             synchronized (resolveQueue) {
@@ -150,10 +150,18 @@ public class PrinterDiscovery {
                 }
                 isResolving = false;
             }
-            drainNextResolve();
+            if (running && scanGen.get() == gen) {
+                drainNextResolve(gen);
+            }
         };
-        resolveTimeoutRunnable = finishAndNext;
-        mainHandler.postDelayed(finishAndNext, 2500);
+        synchronized (resolveQueue) {
+            if (!running || scanGen.get() != gen || isResolving) return;
+            next = resolveQueue.pollFirst();
+            if (next == null) return;
+            isResolving = true;
+            resolveTimeoutRunnable = finishAndNext;
+        }
+        mainHandler.postDelayed(finishAndNext, 1400);
 
         try {
             nsdManager.resolveService(next.service, new NsdManager.ResolveListener() {
@@ -163,6 +171,7 @@ public class PrinterDiscovery {
 
                 @Override public void onServiceResolved(NsdServiceInfo info) {
                     try {
+                        if (!running || scanGen.get() != gen) return;
                         InetAddress hostAddr = info.getHost();
                         if (hostAddr != null) {
                             String ip = hostAddr.getHostAddress();
@@ -175,6 +184,7 @@ public class PrinterDiscovery {
 
                                 List<PrinterInfo> snapshot;
                                 synchronized (found) {
+                                    if (!running || scanGen.get() != gen) return;
                                     PrinterInfo p = found.get(ip);
                                     if (p == null) {
                                         p = new PrinterInfo(model, ip);
@@ -203,7 +213,11 @@ public class PrinterDiscovery {
                                     }
                                     snapshot = new ArrayList<>(found.values());
                                 }
-                                mainHandler.post(() -> next.cb.onUpdate(snapshot));
+                                mainHandler.post(() -> {
+                                    if (running && scanGen.get() == gen) {
+                                        next.cb.onUpdate(snapshot);
+                                    }
+                                });
                             }
                         }
                     } finally {

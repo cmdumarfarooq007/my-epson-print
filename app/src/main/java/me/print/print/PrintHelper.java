@@ -256,13 +256,18 @@ public class PrintHelper {
     }
 
     public static byte[] mergeImagesToPdf(java.util.List<byte[]> images) throws IOException {
+        return mergeImagesToPdf(images, 0, 0);
+    }
+
+    public static byte[] mergeImagesToPdf(java.util.List<byte[]> images, int targetWPts, int targetHPts) throws IOException {
         PdfDocument doc = new PdfDocument();
         int pageNum = 1;
         for (byte[] data : images) {
             Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
             if (bmp == null) continue;
-            int pw = 595, ph = 842; // A4 pts
-            if (bmp.getWidth() > bmp.getHeight()) {
+            int pw = targetWPts > 0 ? targetWPts : 595;
+            int ph = targetHPts > 0 ? targetHPts : 842;
+            if (targetWPts <= 0 && targetHPts <= 0 && bmp.getWidth() > bmp.getHeight()) {
                 pw = 842;
                 ph = 595;
             }

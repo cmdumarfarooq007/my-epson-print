@@ -39,7 +39,7 @@ public final class SnmpClient {
             InetAddress addr = InetAddress.getByName(host.trim());
             for (int i = 1; i <= MAX_SUPPLIES; i++) {
                 Object descVal = getSingle(socket, addr, append(OID_DESC, i), 100 + i);
-                if (descVal == null) break;
+                if (descVal == null) continue;
                 String name = descVal.toString().trim();
                 if (name.isEmpty()) continue;
 
@@ -71,12 +71,35 @@ public final class SnmpClient {
             DatagramPacket out = new DatagramPacket(packet, packet.length, addr, SNMP_PORT);
             socket.send(out);
             byte[] buf = new byte[1024];
-            DatagramPacket in = new DatagramPacket(buf, buf.length);
-            socket.receive(in);
-            return parseFirstVarbindValue(buf, in.getLength());
+            long deadline = System.currentTimeMillis() + TIMEOUT_MS;
+            for (int tries = 0; tries < 4; tries++) {
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0) return null;
+                socket.setSoTimeout((int) remaining);
+                DatagramPacket in = new DatagramPacket(buf, buf.length);
+                socket.receive(in);
+                Integer respId = parseRequestId(buf, in.getLength());
+                if (respId == null || respId != reqId) continue;
+                return parseFirstVarbindValue(buf, in.getLength());
+            }
+            return null;
         } catch (Exception e) {
             return null;
         }
+    }
+
+    public static Integer parseRequestId(byte[] data, int length) {
+        int[] pos = {0};
+        if (!expectTag(data, length, pos, 0x30)) return null;
+        if (readLength(data, length, pos) < 0) return null;
+        skipTlv(data, length, pos); // version
+        skipTlv(data, length, pos); // community
+        if (pos[0] >= length) return null;
+        int pduTag = data[pos[0]++] & 0xFF;
+        if (pduTag != 0xA2) return null;
+        if (readLength(data, length, pos) < 0) return null;
+        Object idObj = readIntTlv(data, length, pos);
+        return (idObj instanceof Integer) ? (Integer) idObj : null;
     }
 
     public static byte[] buildGetRequest(String community, int[] oid, int requestId) {
@@ -101,21 +124,21 @@ public final class SnmpClient {
     public static Object parseFirstVarbindValue(byte[] data, int length) {
         int[] pos = {0};
         if (!expectTag(data, length, pos, 0x30)) return null; // Message
-        readLength(data, length, pos);
+        if (readLength(data, length, pos) < 0) return null;
         skipTlv(data, length, pos); // version
         skipTlv(data, length, pos); // community
         if (pos[0] >= length) return null;
         int pduTag = data[pos[0]++] & 0xFF;
         if (pduTag != 0xA2) return null; // GetResponse-PDU
-        readLength(data, length, pos);
+        if (readLength(data, length, pos) < 0) return null;
         skipTlv(data, length, pos); // request-id
         Object errObj = readIntTlv(data, length, pos); // error-status
         if (!(errObj instanceof Integer) || (Integer) errObj != 0) return null;
         skipTlv(data, length, pos); // error-index
         if (!expectTag(data, length, pos, 0x30)) return null; // VarBindList
-        readLength(data, length, pos);
+        if (readLength(data, length, pos) < 0) return null;
         if (!expectTag(data, length, pos, 0x30)) return null; // VarBind
-        readLength(data, length, pos);
+        if (readLength(data, length, pos) < 0) return null;
         skipTlv(data, length, pos); // OID
         if (pos[0] >= length) return null;
         int valTag = data[pos[0]++] & 0xFF;

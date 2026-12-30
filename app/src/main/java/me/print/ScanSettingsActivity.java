@@ -30,6 +30,7 @@ public class ScanSettingsActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        me.print.net.LanHttp.init(this);
         setContentView(R.layout.activity_scan_settings);
 
         list = findViewById(R.id.layoutScanSettingsList);
@@ -50,9 +51,9 @@ public class ScanSettingsActivity extends AppCompatActivity {
         executor.execute(() -> {
             me.print.net.EsclClient.ScanCapabilities caps = me.print.net.EsclClient.getCapabilities(target);
             mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (isFinishing() || isDestroyed() || target != printer) return;
                 supportsAdfDuplex = caps.available && caps.supportsAdfDuplex;
-                if (!supportsAdfDuplex && settings.duplex) {
+                if (caps.available && !caps.supportsAdfDuplex && settings.duplex) {
                     settings.duplex = false;
                     LocalPrefs.saveScanSettings(this, settings);
                 }
