@@ -153,6 +153,51 @@ public class LocalPrefs {
         }
     }
 
+    private static final String KEY_SCAN_SETTINGS_BY_PRINTER = "scan_settings_by_printer_json";
+
+    public static void saveScanSettings(Context ctx, String printerKey, ScanSettings s) {
+        if (s == null) return;
+        saveScanSettings(ctx, s);
+        if (printerKey == null || printerKey.trim().isEmpty()) return;
+        synchronized (LOCK) {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            try {
+                JSONObject root = new JSONObject(sp.getString(KEY_SCAN_SETTINGS_BY_PRINTER, "{}"));
+                JSONObject o = new JSONObject();
+                o.put("sourceIdx", s.sourceIdx);
+                o.put("sizeIdx", s.sizeIdx);
+                o.put("colorIdx", s.colorIdx);
+                o.put("dpiIdx", s.dpiIdx);
+                o.put("formatIdx", s.formatIdx);
+                o.put("duplex", s.duplex);
+                root.put(printerKey.trim().toLowerCase(), o);
+                sp.edit().putString(KEY_SCAN_SETTINGS_BY_PRINTER, root.toString()).apply();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public static ScanSettings loadScanSettings(Context ctx, String printerKey) {
+        if (printerKey == null || printerKey.trim().isEmpty()) return loadScanSettings(ctx);
+        synchronized (LOCK) {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            try {
+                JSONObject root = new JSONObject(sp.getString(KEY_SCAN_SETTINGS_BY_PRINTER, "{}"));
+                JSONObject o = root.optJSONObject(printerKey.trim().toLowerCase());
+                if (o != null) {
+                    ScanSettings s = new ScanSettings();
+                    s.sourceIdx = o.optInt("sourceIdx", 0);
+                    s.sizeIdx = o.optInt("sizeIdx", 0);
+                    s.colorIdx = o.optInt("colorIdx", 0);
+                    s.dpiIdx = o.optInt("dpiIdx", 0);
+                    s.formatIdx = o.optInt("formatIdx", 0);
+                    s.duplex = o.optBoolean("duplex", false);
+                    return s;
+                }
+            } catch (Exception ignored) {}
+        }
+        return loadScanSettings(ctx);
+    }
+
     public static ScanSettings loadScanSettings(Context ctx) {
         synchronized (LOCK) {
             SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);

@@ -133,10 +133,10 @@ public class PrintHelper {
         if (src == null || (!autoCorrect && !sharpness && !printDate)) return src;
         Bitmap out = src.copy(Bitmap.Config.ARGB_8888, true);
         Canvas c = new Canvas(out);
-        if (autoCorrect || sharpness) {
+        if (autoCorrect) {
             Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
-            float contrast = (autoCorrect ? 1.12f : 1.0f) * (sharpness ? 1.08f : 1.0f);
-            float brightness = autoCorrect ? 6f : 0f;
+            float contrast = 1.12f;
+            float brightness = 6f;
             float t = (-0.5f * contrast + 0.5f) * 255f + brightness;
             android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix(new float[]{
                     contrast, 0, 0, 0, t,
@@ -146,6 +146,14 @@ public class PrintHelper {
             });
             p.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
             c.drawBitmap(src, 0, 0, p);
+        }
+        if (sharpness) {
+            Bitmap sharpened = applySharpenKernel(out);
+            if (sharpened != out) {
+                out.recycle();
+                out = sharpened;
+                c = new Canvas(out);
+            }
         }
         if (printDate) {
             String dateStr = (customDateLabel != null && !customDateLabel.trim().isEmpty())
@@ -167,6 +175,51 @@ public class PrintHelper {
             c.drawText(dateStr, out.getWidth() - pad, out.getHeight() - pad, fill);
         }
         return out;
+    }
+
+    /**
+     * Lightweight 3x3 spatial sharpen convolution (center=5, NSEW=-1) for crisp photo/text edges.
+     * Falls back cleanly if bitmap is too large to duplicate safely.
+     */
+    private static Bitmap applySharpenKernel(Bitmap src) {
+        if (src == null) return null;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        if (w < 3 || h < 3 || (long) w * h > 8_000_000L) return src;
+        try {
+            int[] in = new int[w * h];
+            int[] out = new int[w * h];
+            src.getPixels(in, 0, w, 0, 0, w, h);
+            System.arraycopy(in, 0, out, 0, in.length);
+            for (int y = 1; y < h - 1; y++) {
+                int row = y * w;
+                for (int x = 1; x < w - 1; x++) {
+                    int i = row + x;
+                    int c = in[i];
+                    int n = in[i - w];
+                    int s = in[i + w];
+                    int l = in[i - 1];
+                    int r = in[i + 1];
+                    int nr = clampByte(5 * ((c >> 16) & 0xFF) - ((n >> 16) & 0xFF) - ((s >> 16) & 0xFF) - ((l >> 16) & 0xFF) - ((r >> 16) & 0xFF));
+                    int ng = clampByte(5 * ((c >> 8) & 0xFF) - ((n >> 8) & 0xFF) - ((s >> 8) & 0xFF) - ((l >> 8) & 0xFF) - ((r >> 8) & 0xFF));
+                    int nb = clampByte(5 * (c & 0xFF) - (n & 0xFF) - (s & 0xFF) - (l & 0xFF) - (r & 0xFF));
+                    // Blend 55% sharpened + 45% original to prevent harsh halo artifacts
+                    int rr = (((c >> 16) & 0xFF) * 45 + nr * 55) / 100;
+                    int gg = (((c >> 8) & 0xFF) * 45 + ng * 55) / 100;
+                    int bb = ((c & 0xFF) * 45 + nb * 55) / 100;
+                    out[i] = (c & 0xFF000000) | (rr << 16) | (gg << 8) | bb;
+                }
+            }
+            Bitmap dst = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            dst.setPixels(out, 0, w, 0, 0, w, h);
+            return dst;
+        } catch (OutOfMemoryError oom) {
+            return src;
+        }
+    }
+
+    private static int clampByte(int v) {
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
     }
 
     public static byte[] renderBitmapToJpegPlaced(Bitmap bmp, int pageW, int pageH, RectF destRect,

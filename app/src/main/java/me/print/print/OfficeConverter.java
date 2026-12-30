@@ -153,7 +153,7 @@ public final class OfficeConverter {
         List<TextBlock> out = new ArrayList<>();
         if (xml == null || xml.isEmpty()) return out;
         Pattern pPat = Pattern.compile("<w:p\\b[^>]*?(?<!/)>.*?</w:p>", Pattern.DOTALL);
-        Pattern tPat = Pattern.compile("<w:t[^>]*>(.*?)</w:t>", Pattern.DOTALL);
+        Pattern tokenPat = Pattern.compile("<w:t[^>]*>(.*?)</w:t>|<w:br\\b[^>]*/>|<w:tab\\b[^>]*/>", Pattern.DOTALL);
         Matcher pm = pPat.matcher(xml);
         while (pm.find()) {
             String pXml = pm.group();
@@ -162,13 +162,24 @@ public final class OfficeConverter {
                     || pXml.contains("pStyle w:val=\"heading");
             boolean pageBreak = pXml.contains("w:type=\"page\"");
             StringBuilder line = new StringBuilder();
-            Matcher tm = tPat.matcher(pXml);
+            Matcher tm = tokenPat.matcher(pXml);
             while (tm.find()) {
-                line.append(unescapeXml(tm.group(1)));
+                String tok = tm.group();
+                if (tok.startsWith("<w:br")) {
+                    line.append('\n');
+                } else if (tok.startsWith("<w:tab")) {
+                    line.append("    ");
+                } else {
+                    line.append(unescapeXml(tm.group(1)));
+                }
             }
             String txt = line.toString().trim();
             if (!txt.isEmpty() || pageBreak) {
-                out.add(new TextBlock(txt, isHeading, pageBreak));
+                for (String sub : txt.split("\n")) {
+                    String s = sub.trim();
+                    if (!s.isEmpty()) out.add(new TextBlock(s, isHeading, false));
+                }
+                if (pageBreak) out.add(new TextBlock("", false, true));
             }
         }
         return out;
@@ -212,6 +223,8 @@ public final class OfficeConverter {
                             int idx = Integer.parseInt(raw);
                             if (idx >= 0 && idx < sharedStrings.size()) raw = sharedStrings.get(idx);
                         } catch (Exception ignored) {}
+                    } else if (attrs.contains("t=\"b\"")) {
+                        raw = "1".equals(raw) ? "TRUE" : "FALSE";
                     }
                 } else if (attrs.contains("t=\"inlineStr\"")) {
                     StringBuilder sb = new StringBuilder();

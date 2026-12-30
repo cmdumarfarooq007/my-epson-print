@@ -234,4 +234,23 @@ public class FeatureGapsUnitTest {
         assertEquals(0, me.print.print.PaperSizeMapper.legacyPaperIndex("na_govt-letter_8x10in"));
         assertEquals(2, me.print.print.PaperSizeMapper.legacyPaperIndex("na_index-4x6_4x6in"));
     }
+
+    @Test
+    public void officeConverter_handlesBreaksTabsAndBooleans() {
+        String docxXml = "<w:document><w:body><w:p>"
+                + "<w:r><w:t>Line A</w:t><w:br/><w:t>Col1</w:t><w:tab/><w:t>Col2</w:t></w:r>"
+                + "</w:p></w:body></w:document>";
+        List<OfficeConverter.TextBlock> blocks = OfficeConverter.parseDocxBlocks(docxXml);
+        assertEquals(2, blocks.size());
+        assertEquals("Line A", blocks.get(0).text);
+        assertEquals("Col1    Col2", blocks.get(1).text);
+
+        String sheetXml = "<worksheet><sheetData><row>"
+                + "<c r=\"A1\" t=\"b\"><v>1</v></c>"
+                + "<c r=\"B1\" t=\"b\"><v>0</v></c>"
+                + "</row></sheetData></worksheet>";
+        List<OfficeConverter.TextBlock> sb = OfficeConverter.parseXlsxSheetBlocks(sheetXml, null);
+        assertEquals(1, sb.size());
+        assertEquals("TRUE  |  FALSE", sb.get(0).text);
+    }
 }

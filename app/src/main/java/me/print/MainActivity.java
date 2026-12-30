@@ -99,11 +99,19 @@ public class MainActivity extends AppCompatActivity {
             });
 
     private void requestLocationIfNeededForWifiDirect() {
+        List<String> perms = new ArrayList<>();
         if (!PrinterWifiHelper.hasLocationPermission(this)) {
-            locationPermissionLauncher.launch(new String[]{
-                    android.Manifest.permission.ACCESS_FINE_LOCATION,
-                    android.Manifest.permission.ACCESS_COARSE_LOCATION
-            });
+            perms.add(android.Manifest.permission.ACCESS_FINE_LOCATION);
+            perms.add(android.Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+                && androidx.core.content.ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.NEARBY_WIFI_DEVICES)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            perms.add(android.Manifest.permission.NEARBY_WIFI_DEVICES);
+        }
+        if (!perms.isEmpty()) {
+            locationPermissionLauncher.launch(perms.toArray(new String[0]));
         }
     }
 

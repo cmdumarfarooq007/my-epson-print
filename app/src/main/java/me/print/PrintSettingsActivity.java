@@ -57,6 +57,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
     public static final String EXTRA_PAGE_COUNT = "extra_page_count";
     public static final String EXTRA_PAGE_FROM = "extra_page_from";
     public static final String EXTRA_PAGE_TO = "extra_page_to";
+    public static final String EXTRA_PAGE_RANGE = "extra_page_range";
     public static final String EXTRA_PRINTER_KEY = "extra_printer_key";
 
     private static final String[] PAPER_LABELS = new String[]{
@@ -95,6 +96,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
     private int pageCount = 1;
     private int pageFrom = 1;
     private int pageTo = 1;
+    private String pageRangeSpec = "";
     private LocalPrefs.PrintSettings initialSettings;
     private String initialPrinterKey = "";
 
@@ -123,6 +125,8 @@ public class PrintSettingsActivity extends AppCompatActivity {
         pageCount = Math.max(1, getIntent().getIntExtra(EXTRA_PAGE_COUNT, 1));
         pageFrom = Math.max(1, Math.min(pageCount, getIntent().getIntExtra(EXTRA_PAGE_FROM, 1)));
         pageTo = Math.max(pageFrom, Math.min(pageCount, getIntent().getIntExtra(EXTRA_PAGE_TO, pageCount)));
+        String incomingRange = getIntent().getStringExtra(EXTRA_PAGE_RANGE);
+        pageRangeSpec = incomingRange == null ? "" : incomingRange.trim();
 
         findViewById(R.id.btnSettingsBack).setOnClickListener(v -> cancelAndFinish());
         findViewById(R.id.btnSettingsDone).setOnClickListener(v -> finishWithResult());
@@ -474,6 +478,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
         data.putExtra(EXTRA_NUP, 1);
         data.putExtra(EXTRA_PAGE_FROM, pageFrom);
         data.putExtra(EXTRA_PAGE_TO, pageTo);
+        data.putExtra(EXTRA_PAGE_RANGE, pageRangeSpec);
         data.putExtra(EXTRA_PRINTER_KEY, key);
         setResult(RESULT_OK, data);
         finish();
@@ -531,9 +536,14 @@ public class PrintSettingsActivity extends AppCompatActivity {
 
         // 2. Printing Range (multi-page PDFs only)
         if (isPdf && pageCount > 1) {
-            String rangeLabel = (pageFrom == 1 && pageTo == pageCount)
-                    ? "Print All"
-                    : ("Pages " + pageFrom + "–" + pageTo);
+            String rangeLabel;
+            if (pageRangeSpec != null && !pageRangeSpec.isEmpty() && !"All".equalsIgnoreCase(pageRangeSpec)) {
+                rangeLabel = "Pages " + pageRangeSpec;
+            } else if (pageFrom == 1 && pageTo == pageCount) {
+                rangeLabel = "Print All";
+            } else {
+                rangeLabel = "Pages " + pageFrom + "–" + pageTo;
+            }
             addRow("Printing Range", rangeLabel, v -> openPrintingRangeDialog());
         }
 
@@ -665,36 +675,24 @@ public class PrintSettingsActivity extends AppCompatActivity {
     private void openPrintingRangeDialog() {
         float d = getResources().getDisplayMetrics().density;
         LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPadding((int) (20 * d), (int) (14 * d), (int) (20 * d), (int) (6 * d));
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding((int) (20 * d), (int) (12 * d), (int) (20 * d), (int) (6 * d));
 
-        TextView lblFrom = new TextView(this);
-        lblFrom.setText("From  ");
-        lblFrom.setTextSize(15f);
-        lblFrom.setTextColor(Color.BLACK);
+        TextView hint = new TextView(this);
+        hint.setText("Enter pages or ranges, e.g. 2-5 or 1,3,5-7 (max " + pageCount + ")");
+        hint.setTextSize(13f);
+        hint.setTextColor(Color.parseColor("#5F6B7A"));
+        box.addView(hint);
 
-        EditText edtFrom = new EditText(this);
-        edtFrom.setInputType(InputType.TYPE_CLASS_NUMBER);
-        edtFrom.setGravity(Gravity.CENTER);
-        edtFrom.setText(String.valueOf(pageFrom));
-        edtFrom.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView lblTo = new TextView(this);
-        lblTo.setText("   to   ");
-        lblTo.setTextSize(15f);
-        lblTo.setTextColor(Color.BLACK);
-
-        EditText edtTo = new EditText(this);
-        edtTo.setInputType(InputType.TYPE_CLASS_NUMBER);
-        edtTo.setGravity(Gravity.CENTER);
-        edtTo.setText(String.valueOf(pageTo));
-        edtTo.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        box.addView(lblFrom);
-        box.addView(edtFrom);
-        box.addView(lblTo);
-        box.addView(edtTo);
+        EditText edtRange = new EditText(this);
+        edtRange.setSingleLine(true);
+        edtRange.setHint("e.g. 1,3,5-7");
+        String cur = (pageRangeSpec != null && !pageRangeSpec.isEmpty())
+                ? pageRangeSpec
+                : ((pageFrom == 1 && pageTo == pageCount) ? "" : (pageFrom + "-" + pageTo));
+        edtRange.setText(cur);
+        edtRange.setSelection(edtRange.getText().length());
+        box.addView(edtRange);
 
         final AppDialog.Builder rangeBuilder = new AppDialog.Builder(this)
                 .setTitle("Printing Range (1–" + pageCount + ")")
@@ -702,40 +700,40 @@ public class PrintSettingsActivity extends AppCompatActivity {
                 .setNeutralButton("Print All", () -> {
                     pageFrom = 1;
                     pageTo = pageCount;
+                    pageRangeSpec = "";
                     renderRows();
                 })
                 .setNegativeButton("Cancel", null);
         final android.app.Dialog[] dlgRef = new android.app.Dialog[1];
         rangeBuilder.setPositiveButtonKeepOpen("Apply", () -> {
-            String fStr = edtFrom.getText().toString().trim();
-            String tStr = edtTo.getText().toString().trim();
-            int f, t;
-            try {
-                f = Integer.parseInt(fStr);
-            } catch (Exception e) {
-                edtFrom.setError("Enter 1–" + pageCount);
+            String raw = edtRange.getText() == null ? "" : edtRange.getText().toString().trim();
+            if (raw.isEmpty() || "all".equalsIgnoreCase(raw)) {
+                pageFrom = 1;
+                pageTo = pageCount;
+                pageRangeSpec = "";
+                if (dlgRef[0] != null && dlgRef[0].isShowing()) dlgRef[0].dismiss();
+                renderRows();
                 return;
             }
-            try {
-                t = Integer.parseInt(tStr);
-            } catch (Exception e) {
-                edtTo.setError("Enter 1–" + pageCount);
+            if (!raw.matches("^[0-9,\\-\\s]+$")) {
+                edtRange.setError("Use numbers, commas, and dashes (e.g. 1,3,5-7)");
                 return;
             }
-            if (f < 1 || f > pageCount) {
-                edtFrom.setError("Enter 1–" + pageCount);
+            List<Integer> parsed = me.print.print.PrintHelper.parsePageRange(raw, pageCount);
+            if (parsed.isEmpty()) {
+                edtRange.setError("No valid pages between 1 and " + pageCount);
                 return;
             }
-            if (t < 1 || t > pageCount) {
-                edtTo.setError("Enter 1–" + pageCount);
-                return;
+            int minP = parsed.get(0) + 1;
+            int maxP = minP;
+            for (int idx : parsed) {
+                int p = idx + 1;
+                if (p < minP) minP = p;
+                if (p > maxP) maxP = p;
             }
-            if (f > t) {
-                edtTo.setError("Must be ≥ " + f);
-                return;
-            }
-            pageFrom = f;
-            pageTo = t;
+            pageFrom = minP;
+            pageTo = maxP;
+            pageRangeSpec = raw.replaceAll("\\s+", "");
             if (dlgRef[0] != null && dlgRef[0].isShowing()) dlgRef[0].dismiss();
             renderRows();
         });

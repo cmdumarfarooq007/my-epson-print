@@ -37,8 +37,9 @@ public class ScanSettingsActivity extends AppCompatActivity {
         setContentView(R.layout.activity_scan_settings);
 
         list = findViewById(R.id.layoutScanSettingsList);
-        settings = LocalPrefs.loadScanSettings(this);
         printer = LocalPrefs.loadPrinter(this);
+        String pKey = printer != null ? printer.getUniqueKey() : "";
+        settings = LocalPrefs.loadScanSettings(this, pKey);
 
         findViewById(R.id.btnScanSettingsBack).setOnClickListener(v -> finishWithSave());
         findViewById(R.id.btnScanSettingsDone).setOnClickListener(v -> finishWithSave());
@@ -68,7 +69,10 @@ public class ScanSettingsActivity extends AppCompatActivity {
                     settings.duplex = false;
                     changed = true;
                 }
-                if (changed) LocalPrefs.saveScanSettings(this, settings);
+                if (changed) {
+                    String pKey = printer != null ? printer.getUniqueKey() : "";
+                    LocalPrefs.saveScanSettings(this, pKey, settings);
+                }
                 renderRows();
             });
         });
@@ -81,7 +85,8 @@ public class ScanSettingsActivity extends AppCompatActivity {
     }
 
     private void finishWithSave() {
-        LocalPrefs.saveScanSettings(this, settings);
+        String pKey = printer != null ? printer.getUniqueKey() : "";
+        LocalPrefs.saveScanSettings(this, pKey, settings);
         setResult(RESULT_OK);
         finish();
     }
@@ -99,6 +104,7 @@ public class ScanSettingsActivity extends AppCompatActivity {
                 me.print.ui.PrinterPickerDialog.show(this, printer, "Scanner", false, picked -> {
                     printer = picked;
                     LocalPrefs.savePrinter(this, printer);
+                    settings = LocalPrefs.loadScanSettings(this, picked.getUniqueKey());
                     probedCaps = null;
                     hasAdf = true;
                     supportsAdfDuplex = false;

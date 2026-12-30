@@ -70,8 +70,12 @@ public class PrintActivity extends AppCompatActivity {
     private int currentPdfPage = 0;
     private int pageFrom = 1;
     private int pageTo = 1;
+    private String pageRangeSpec = "";
     private boolean rangeInitialized = false;
     private int copies = 1;
+    private float pdfZoomScale = 1f;
+    private float pdfPanX = 0f, pdfPanY = 0f;
+    private android.view.ScaleGestureDetector pdfScaleDetector;
     private boolean pendingAutoPrint = false;
     private LocalPrefs.PrintSettings settings;
 
@@ -114,6 +118,8 @@ public class PrintActivity extends AppCompatActivity {
                     photosPerPage = result.getData().getIntExtra(PrintSettingsActivity.EXTRA_NUP, photosPerPage);
                     pageFrom = result.getData().getIntExtra(PrintSettingsActivity.EXTRA_PAGE_FROM, pageFrom);
                     pageTo = result.getData().getIntExtra(PrintSettingsActivity.EXTRA_PAGE_TO, pageTo);
+                    String rSpec = result.getData().getStringExtra(PrintSettingsActivity.EXTRA_PAGE_RANGE);
+                    pageRangeSpec = rSpec == null ? "" : rSpec.trim();
                 }
                 updatePaperBadge();
                 if (!isPdf) {
@@ -135,8 +141,9 @@ public class PrintActivity extends AppCompatActivity {
                         currentPdfPage = minIdx;
                         renderPdfPreviewPage(currentPdfPage);
                     }
-                    String rng = (pageFrom == 1 && pageTo == pdfPageCount)
-                            ? "" : ("Pages " + pageFrom + "–" + pageTo);
+                    String rng = (!pageRangeSpec.isEmpty() && !"All".equalsIgnoreCase(pageRangeSpec))
+                            ? ("Pages " + pageRangeSpec)
+                            : ((pageFrom == 1 && pageTo == pdfPageCount) ? "" : ("Pages " + pageFrom + "–" + pageTo));
                     setStatusText(rng);
                 }
             });
@@ -252,6 +259,7 @@ public class PrintActivity extends AppCompatActivity {
         if (isPdf) {
             printCanvas.setVisibility(View.GONE);
             imgPdfPreview.setVisibility(View.VISIBLE);
+            setupPdfZoomGestures();
             layoutFilmstripBar.setVisibility(View.GONE);
             btnClear.setVisibility(View.GONE);
             btnRotatePhoto.setVisibility(View.GONE);
@@ -314,6 +322,7 @@ public class PrintActivity extends AppCompatActivity {
         i.putExtra(PrintSettingsActivity.EXTRA_PAGE_COUNT, pdfPageCount);
         i.putExtra(PrintSettingsActivity.EXTRA_PAGE_FROM, pageFrom);
         i.putExtra(PrintSettingsActivity.EXTRA_PAGE_TO, pageTo);
+        i.putExtra(PrintSettingsActivity.EXTRA_PAGE_RANGE, pageRangeSpec);
         settingsLauncher.launch(i);
     }
 
@@ -719,6 +728,79 @@ public class PrintActivity extends AppCompatActivity {
         }
     }
 
+    private void setupPdfZoomGestures() {
+        pdfScaleDetector = new android.view.ScaleGestureDetector(this,
+                new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    @Override
+                    public boolean onScale(android.view.ScaleGestureDetector detector) {
+                        pdfZoomScale = Math.max(1f, Math.min(4f, pdfZoomScale * detector.getScaleFactor()));
+                        imgPdfPreview.setScaleX(pdfZoomScale);
+                        imgPdfPreview.setScaleY(pdfZoomScale);
+                        if (pdfZoomScale <= 1.01f) {
+                            pdfPanX = 0f;
+                            pdfPanY = 0f;
+                            imgPdfPreview.setTranslationX(0f);
+                            imgPdfPreview.setTranslationY(0f);
+                        }
+                        return true;
+                    }
+                });
+        final float[] lastXY = new float[2];
+        final boolean[] dragging = new boolean[1];
+        imgPdfPreview.setOnTouchListener((v, event) -> {
+            if (pdfScaleDetector != null) pdfScaleDetector.onTouchEvent(event);
+            switch (event.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    lastXY[0] = event.getRawX();
+                    lastXY[1] = event.getRawY();
+                    dragging[0] = true;
+                    break;
+                case android.view.MotionEvent.ACTION_POINTER_DOWN:
+                    dragging[0] = false;
+                    break;
+                case android.view.MotionEvent.ACTION_POINTER_UP:
+                    if (event.getPointerCount() == 2) {
+                        int rem = event.getActionIndex() == 0 ? 1 : 0;
+                        lastXY[0] = event.getRawX();
+                        lastXY[1] = event.getRawY();
+                        dragging[0] = true;
+                    }
+                    break;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    if (dragging[0] && pdfZoomScale > 1.02f && !pdfScaleDetector.isInProgress()) {
+                        float dx = event.getRawX() - lastXY[0];
+                        float dy = event.getRawY() - lastXY[1];
+                        lastXY[0] = event.getRawX();
+                        lastXY[1] = event.getRawY();
+                        float maxPanX = v.getWidth() * (pdfZoomScale - 1f) * 0.5f;
+                        float maxPanY = v.getHeight() * (pdfZoomScale - 1f) * 0.5f;
+                        pdfPanX = Math.max(-maxPanX, Math.min(maxPanX, pdfPanX + dx));
+                        pdfPanY = Math.max(-maxPanY, Math.min(maxPanY, pdfPanY + dy));
+                        imgPdfPreview.setTranslationX(pdfPanX);
+                        imgPdfPreview.setTranslationY(pdfPanY);
+                    }
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    dragging[0] = false;
+                    break;
+            }
+            return true;
+        });
+    }
+
+    private void resetPdfZoom() {
+        pdfZoomScale = 1f;
+        pdfPanX = 0f;
+        pdfPanY = 0f;
+        if (imgPdfPreview != null) {
+            imgPdfPreview.setScaleX(1f);
+            imgPdfPreview.setScaleY(1f);
+            imgPdfPreview.setTranslationX(0f);
+            imgPdfPreview.setTranslationY(0f);
+        }
+    }
+
     private void renderPdfPreviewPage(int pageIndex) {
         executor.execute(() -> {
             try {
@@ -746,6 +828,7 @@ public class PrintActivity extends AppCompatActivity {
                             return;
                         }
                         applyPdfGrayscaleFilter();
+                        resetPdfZoom();
                         imgPdfPreview.setImageBitmap(bmp);
                         if (!rangeInitialized && pdfPageCount >= 1) {
                             pageFrom = 1;
@@ -875,6 +958,9 @@ public class PrintActivity extends AppCompatActivity {
 
     private String resolveActivePageRange(int totalPages) {
         if (!isPdf || totalPages <= 1) return "All";
+        if (pageRangeSpec != null && !pageRangeSpec.trim().isEmpty()) {
+            return pageRangeSpec.trim();
+        }
         int f = Math.max(1, Math.min(totalPages, pageFrom));
         int t = Math.max(f, Math.min(totalPages, pageTo));
         if (f == 1 && t == totalPages) return "All";
@@ -1583,27 +1669,34 @@ public class PrintActivity extends AppCompatActivity {
                         if (!cancelled.get()) {
                             opts.documentFormat = "image/jpeg";
                             opts.sides = "one-sided";
+                            int origCopies = Math.max(1, opts.copies);
+                            opts.copies = 1; // Collated: 1,2,3, 1,2,3
                             int totalSel = selectedPages.size();
-                            jobPageCount = totalSel;
+                            int totalDocs = totalSel * origCopies;
+                            jobPageCount = totalDocs;
                             pollBasePct = 90;
-                            for (int i = 0; i < totalSel; i++) {
-                                if (cancelled.get()) break;
-                                int pageIdx = selectedPages.get(i);
-                                final int num = i + 1;
-                                final int pIdx = i;
-                                final int dispPage = pageIdx + 1;
-                                currentTotalHeader[0] = "Total · Page " + num + " of " + totalSel;
-                                int renderTotal = PrintProgressMath.multiJobRenderTotal(pIdx, totalSel);
-                                updateProgressUi.accept(new int[]{renderTotal, 5},
-                                        "Preparing page " + num + " of " + totalSel + "...");
-                                byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx);
-                                opts.jobName = "PDF Page " + dispPage;
-                                IppClient.UploadProgress pageUp = p -> updateProgressUi.accept(
-                                        new int[]{PrintProgressMath.multiJobUploadTotal(pIdx, totalSel, p), p},
-                                        "Page " + num + " of " + totalSel + " — Uploading...");
-                                res = IppClient.printJob(targetPrinter, jpegPage, opts, pageUp, cancelled, activeConn, onJobAccepted);
-                                recordAndCancelIfNeeded.accept(res);
-                                if (!res.ok || cancelled.get()) break;
+                            int docCounter = 0;
+                            for (int copy = 0; copy < origCopies && !cancelled.get(); copy++) {
+                                for (int i = 0; i < totalSel; i++) {
+                                    if (cancelled.get()) break;
+                                    int pageIdx = selectedPages.get(i);
+                                    final int num = docCounter + 1;
+                                    final int pIdx = docCounter;
+                                    final int dispPage = pageIdx + 1;
+                                    currentTotalHeader[0] = "Total · Page " + num + " of " + totalDocs;
+                                    int renderTotal = PrintProgressMath.multiJobRenderTotal(pIdx, totalDocs);
+                                    updateProgressUi.accept(new int[]{renderTotal, 5},
+                                            "Preparing page " + num + " of " + totalDocs + "...");
+                                    byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx);
+                                    opts.jobName = "PDF Page " + dispPage + (origCopies > 1 ? (" (c" + (copy + 1) + ")") : "");
+                                    IppClient.UploadProgress pageUp = p -> updateProgressUi.accept(
+                                            new int[]{PrintProgressMath.multiJobUploadTotal(pIdx, totalDocs, p), p},
+                                            "Page " + num + " of " + totalDocs + " — Uploading...");
+                                    res = IppClient.printJob(targetPrinter, jpegPage, opts, pageUp, cancelled, activeConn, onJobAccepted);
+                                    recordAndCancelIfNeeded.accept(res);
+                                    if (!res.ok || cancelled.get()) break;
+                                    docCounter++;
+                                }
                             }
                         }
                     }

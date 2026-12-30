@@ -91,8 +91,8 @@ public class ScanActivity extends AppCompatActivity {
 
     private final ActivityResultLauncher<Intent> scanSettingsLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-                scanSettings = LocalPrefs.loadScanSettings(this);
                 printer = LocalPrefs.loadPrinter(this);
+                scanSettings = LocalPrefs.loadScanSettings(this, printer != null ? printer.getUniqueKey() : "");
                 updateScanPrinterBadge();
             });
 
@@ -104,7 +104,7 @@ public class ScanActivity extends AppCompatActivity {
 
         printer = (PrinterInfo) getIntent().getSerializableExtra("printer");
         if (printer == null) printer = LocalPrefs.loadPrinter(this);
-        scanSettings = LocalPrefs.loadScanSettings(this);
+        scanSettings = LocalPrefs.loadScanSettings(this, printer != null ? printer.getUniqueKey() : "");
         cleanupOldCacheExports();
 
         txtScanPrompt = findViewById(R.id.txtScanPrompt);
@@ -497,10 +497,19 @@ public class ScanActivity extends AppCompatActivity {
         exitCropMode();
         final Bitmap original = lastScanBitmap;
         float d = getResources().getDisplayMetrics().density;
+
+        android.app.Dialog sheet = new android.app.Dialog(this);
+        sheet.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadii(new float[]{14 * d, 14 * d, 14 * d, 14 * d, 0, 0, 0, 0});
+        bg.setStroke((int) Math.max(1f, d), Color.parseColor("#CBD5E1"));
+        panel.setBackground(bg);
         int pad = (int) (18 * d);
-        panel.setPadding(pad, (int) (10 * d), pad, 0);
+        panel.setPadding(pad, (int) (12 * d), pad, (int) (12 * d));
 
         TextView lblBright = new TextView(this);
         lblBright.setText("Brightness: 0");
@@ -513,27 +522,40 @@ public class ScanActivity extends AppCompatActivity {
         panel.addView(sbBright);
 
         TextView lblContrast = new TextView(this);
-        lblContrast.setText("Contrast: 1.0x");
+        lblContrast.setText("Contrast: 1.00x");
         lblContrast.setTextColor(Color.parseColor("#111827"));
-        lblContrast.setPadding(0, (int) (10 * d), 0, 0);
+        lblContrast.setPadding(0, (int) (6 * d), 0, 0);
         panel.addView(lblContrast);
 
         SeekBar sbContrast = new SeekBar(this);
         sbContrast.setMax(150);
-        sbContrast.setProgress(50); // 0.5x + 50/100 = 1.0x
+        sbContrast.setProgress(50);
         panel.addView(sbContrast);
 
+        TextView lblGamma = new TextView(this);
+        lblGamma.setText("Gamma: 1.00");
+        lblGamma.setTextColor(Color.parseColor("#111827"));
+        lblGamma.setPadding(0, (int) (6 * d), 0, 0);
+        panel.addView(lblGamma);
+
+        SeekBar sbGamma = new SeekBar(this);
+        sbGamma.setMax(150); // 0.50 .. 2.00
+        sbGamma.setProgress(50);
+        panel.addView(sbGamma);
+
         CheckBox chkAuto = new CheckBox(this);
-        chkAuto.setText("Auto Enhance / Despeckle");
+        chkAuto.setText("Auto Enhance");
         panel.addView(chkAuto);
 
         Runnable previewUpdate = () -> {
             float bright = sbBright.getProgress() - 100f;
             float contrast = 0.5f + (sbContrast.getProgress() / 100f);
+            float gamma = 0.5f + (sbGamma.getProgress() / 100f);
             boolean auto = chkAuto.isChecked();
             lblBright.setText("Brightness: " + Math.round(bright));
             lblContrast.setText(String.format(Locale.US, "Contrast: %.2fx", contrast));
-            imgScanned.setColorFilter(buildColorMatrixFilter(bright, contrast, auto));
+            lblGamma.setText(String.format(Locale.US, "Gamma: %.2f", gamma));
+            imgScanned.setColorFilter(buildColorMatrixFilter(bright, contrast, gamma, auto));
         };
 
         SeekBar.OnSeekBarChangeListener listener = new SeekBar.OnSeekBarChangeListener() {
@@ -543,34 +565,88 @@ public class ScanActivity extends AppCompatActivity {
         };
         sbBright.setOnSeekBarChangeListener(listener);
         sbContrast.setOnSeekBarChangeListener(listener);
+        sbGamma.setOnSeekBarChangeListener(listener);
         chkAuto.setOnCheckedChangeListener((b, c) -> previewUpdate.run());
 
-        new AppDialog.Builder(this)
-                .setTitle("Adjust Scan")
-                .setView(panel)
-                .setNegativeButton("Cancel", () -> imgScanned.clearColorFilter())
-                .setOnCancel(() -> imgScanned.clearColorFilter())
-                .setPositiveButton("Apply", () -> {
-                    float bright = sbBright.getProgress() - 100f;
-                    float contrast = 0.5f + (sbContrast.getProgress() / 100f);
-                    boolean auto = chkAuto.isChecked();
-                    imgScanned.clearColorFilter();
-                    executor.execute(() -> {
-                        Bitmap adjusted = Bitmap.createBitmap(
-                                original.getWidth(), original.getHeight(), Bitmap.Config.ARGB_8888);
-                        Canvas c = new Canvas(adjusted);
-                        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-                        p.setColorFilter(buildColorMatrixFilter(bright, contrast, auto));
-                        c.drawBitmap(original, 0, 0, p);
-                        mainHandler.post(() -> updateActivePageBitmap(adjusted));
-                    });
-                })
-                .show();
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setPadding(0, (int) (8 * d), 0, 0);
+
+        TextView btnReset = new TextView(this);
+        btnReset.setText("RESET");
+        btnReset.setTextColor(Color.parseColor("#5F6B7A"));
+        btnReset.setTypeface(null, android.graphics.Typeface.BOLD);
+        btnReset.setPadding((int) (8 * d), (int) (8 * d), (int) (12 * d), (int) (8 * d));
+        btnReset.setOnClickListener(v -> {
+            sbBright.setProgress(100);
+            sbContrast.setProgress(50);
+            sbGamma.setProgress(50);
+            chkAuto.setChecked(false);
+            previewUpdate.run();
+        });
+        btnRow.addView(btnReset);
+
+        View sp = new View(this);
+        btnRow.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        TextView btnCancel = new TextView(this);
+        btnCancel.setText("CANCEL");
+        btnCancel.setTextColor(Color.parseColor("#111827"));
+        btnCancel.setTypeface(null, android.graphics.Typeface.BOLD);
+        btnCancel.setPadding((int) (12 * d), (int) (8 * d), (int) (12 * d), (int) (8 * d));
+        btnCancel.setOnClickListener(v -> {
+            imgScanned.clearColorFilter();
+            sheet.dismiss();
+        });
+        btnRow.addView(btnCancel);
+
+        TextView btnApply = new TextView(this);
+        btnApply.setText("APPLY");
+        btnApply.setTextColor(Color.parseColor("#002B80"));
+        btnApply.setTypeface(null, android.graphics.Typeface.BOLD);
+        btnApply.setPadding((int) (14 * d), (int) (8 * d), (int) (8 * d), (int) (8 * d));
+        btnApply.setOnClickListener(v -> {
+            float bright = sbBright.getProgress() - 100f;
+            float contrast = 0.5f + (sbContrast.getProgress() / 100f);
+            float gamma = 0.5f + (sbGamma.getProgress() / 100f);
+            boolean auto = chkAuto.isChecked();
+            imgScanned.clearColorFilter();
+            sheet.dismiss();
+            executor.execute(() -> {
+                Bitmap adjusted = Bitmap.createBitmap(
+                        original.getWidth(), original.getHeight(), Bitmap.Config.ARGB_8888);
+                Canvas c = new Canvas(adjusted);
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setColorFilter(buildColorMatrixFilter(bright, contrast, gamma, auto));
+                c.drawBitmap(original, 0, 0, p);
+                if (Math.abs(gamma - 1.0f) > 0.02f) {
+                    applyGammaInPlace(adjusted, gamma);
+                }
+                mainHandler.post(() -> updateActivePageBitmap(adjusted));
+            });
+        });
+        btnRow.addView(btnApply);
+        panel.addView(btnRow);
+
+        sheet.setContentView(panel);
+        sheet.setOnCancelListener(dlg -> imgScanned.clearColorFilter());
+        android.view.Window w = sheet.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setGravity(android.view.Gravity.BOTTOM);
+            w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setDimAmount(0f); // Keep live scan preview completely bright & unobstructed
+        }
+        sheet.show();
     }
 
-    private static ColorMatrixColorFilter buildColorMatrixFilter(float brightness, float contrast, boolean autoEnhance) {
+    private static ColorMatrixColorFilter buildColorMatrixFilter(float brightness, float contrast,
+                                                                   float gamma, boolean autoEnhance) {
         float c = autoEnhance ? Math.max(contrast, 1.25f) : contrast;
         float b = autoEnhance ? (brightness + 12f) : brightness;
+        // Approximate gamma visually in live preview via gentle exposure offset
+        b += (gamma - 1.0f) * 35f;
         float t = (-0.5f * c + 0.5f) * 255f + b;
         ColorMatrix cm = new ColorMatrix(new float[]{
                 c, 0, 0, 0, t,
@@ -579,6 +655,29 @@ public class ScanActivity extends AppCompatActivity {
                 0, 0, 0, 1, 0
         });
         return new ColorMatrixColorFilter(cm);
+    }
+
+    private static void applyGammaInPlace(Bitmap bmp, float gamma) {
+        if (bmp == null || !bmp.isMutable()) return;
+        float inv = 1.0f / Math.max(0.25f, gamma);
+        int[] lut = new int[256];
+        for (int i = 0; i < 256; i++) {
+            lut[i] = Math.max(0, Math.min(255, Math.round((float) Math.pow(i / 255.0, inv) * 255.0f)));
+        }
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        int[] row = new int[w];
+        for (int y = 0; y < h; y++) {
+            bmp.getPixels(row, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x++) {
+                int px = row[x];
+                int r = lut[(px >> 16) & 0xFF];
+                int g = lut[(px >> 8) & 0xFF];
+                int b = lut[px & 0xFF];
+                row[x] = (px & 0xFF000000) | (r << 16) | (g << 8) | b;
+            }
+            bmp.setPixels(row, 0, w, 0, y, w, 1);
+        }
     }
 
     private void startScan() {
@@ -901,9 +1000,10 @@ public class ScanActivity extends AppCompatActivity {
             }
             return true;
         } else {
-            mainHandler.post(() -> Toast.makeText(this,
-                    "Choose where to save your scan", Toast.LENGTH_SHORT).show());
-            shareLastScan();
+            mainHandler.post(() -> {
+                Toast.makeText(this, "Choose where to save your scan", Toast.LENGTH_SHORT).show();
+                shareLastScan();
+            });
             return false;
         }
     }
@@ -919,19 +1019,46 @@ public class ScanActivity extends AppCompatActivity {
 
     private void shareLastScan() {
         if (lastScanFile == null && scannedPageFiles.isEmpty()) return;
+        if (scannedPageFiles.size() > 1) {
+            me.print.ui.BoxPickerDialog.show(
+                    this,
+                    "Share Format",
+                    new String[]{"PDF (Single File)", "JPEGs (" + scannedPageFiles.size() + " Images)"},
+                    0,
+                    which -> shareScanWithFormat(which == 0));
+        } else {
+            boolean asPdf = "application/pdf".equals(lastScanMime);
+            shareScanWithFormat(asPdf);
+        }
+    }
+
+    private void shareScanWithFormat(boolean asPdf) {
         executor.execute(() -> {
             try {
-                boolean asPdf = "application/pdf".equals(lastScanMime) || scannedPageFiles.size() > 1;
-                File export = buildExportFile("Scan_" + System.currentTimeMillis(), asPdf);
-                String mime = asPdf ? "application/pdf" : "image/jpeg";
-                mainHandler.post(() -> {
-                    Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", export);
-                    Intent share = new Intent(Intent.ACTION_SEND);
-                    share.setType(mime);
-                    share.putExtra(Intent.EXTRA_STREAM, uri);
-                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(share, "Save or Share Scan"));
-                });
+                if (!asPdf && scannedPageFiles.size() > 1) {
+                    ArrayList<Uri> uris = new ArrayList<>();
+                    for (File f : scannedPageFiles) {
+                        uris.add(FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", f));
+                    }
+                    mainHandler.post(() -> {
+                        Intent share = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                        share.setType("image/jpeg");
+                        share.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(share, "Share Scanned Images"));
+                    });
+                } else {
+                    File export = buildExportFile("Scan_" + System.currentTimeMillis(), asPdf);
+                    String mime = asPdf ? "application/pdf" : "image/jpeg";
+                    mainHandler.post(() -> {
+                        Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", export);
+                        Intent share = new Intent(Intent.ACTION_SEND);
+                        share.setType(mime);
+                        share.putExtra(Intent.EXTRA_STREAM, uri);
+                        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(share, "Save or Share Scan"));
+                    });
+                }
             } catch (Exception e) {
                 mainHandler.post(() -> Toast.makeText(this, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             }
