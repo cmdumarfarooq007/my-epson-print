@@ -14,8 +14,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import androidx.annotation.NonNull;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import me.print.model.PrinterInfo;
+import me.print.ui.AppDialog;
 
 /**
  * Connects and binds app traffic to a printer's Wi-Fi Direct hotspot on Android 10+.
@@ -208,7 +208,43 @@ public class PrinterWifiHelper {
         }
     }
 
+    public static boolean isWifiEnabled(Context ctx) {
+        try {
+            WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            return wm != null && wm.isWifiEnabled();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static void showWifiDisabledDialog(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        AppDialog.confirmNavy(
+                activity,
+                null,
+                "Wi-Fi is currently disabled. Do you want to enable Wi-Fi?",
+                "CANCEL",
+                "OK",
+                () -> {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            activity.startActivity(new Intent(Settings.Panel.ACTION_WIFI));
+                        } else {
+                            activity.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+                        }
+                    } catch (Exception e) {
+                        try {
+                            activity.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+                        } catch (Exception ignored) {}
+                    }
+                });
+    }
+
     public static void showConnectToPrinterDialog(Activity activity, PrinterInfo printer, Runnable onCancel) {
+        if (!isWifiEnabled(activity)) {
+            showWifiDisabledDialog(activity);
+            return;
+        }
         String ssidText;
         if (printer != null && printer.wifiSsid != null && !printer.wifiSsid.trim().isEmpty()) {
             ssidText = printer.wifiSsid.trim();
@@ -222,18 +258,26 @@ public class PrinterWifiHelper {
                 + "Then come back to this application. The process starts automatically.\n\n"
                 + "SSID: " + ssidText;
 
-        new MaterialAlertDialogBuilder(activity)
+        new AppDialog.Builder(activity)
                 .setTitle("Connect to the printer.")
                 .setMessage(msg)
-                .setNegativeButton("CANCEL", (d, w) -> {
+                .setNegativeButton("CANCEL", () -> {
                     if (onCancel != null) onCancel.run();
                 })
-                .setPositiveButton("OPEN WI-FI SETTINGS...", (d, w) -> {
+                .setPositiveButton("OPEN WI-FI SETTINGS...", () -> {
                     try {
-                        activity.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
-                    } catch (Exception ignored) {}
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            activity.startActivity(new Intent(Settings.Panel.ACTION_WIFI));
+                        } else {
+                            activity.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+                        }
+                    } catch (Exception e) {
+                        try {
+                            activity.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+                        } catch (Exception ignored) {}
+                    }
                 })
-                .setOnCancelListener(d -> {
+                .setOnCancel(() -> {
                     if (onCancel != null) onCancel.run();
                 })
                 .show();

@@ -15,7 +15,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import me.print.ui.AppDialog;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -51,7 +51,13 @@ public class StatusActivity extends AppCompatActivity {
         layoutMaintBox = findViewById(R.id.layoutMaintBox);
 
         findViewById(R.id.btnStatusBack).setOnClickListener(v -> finish());
-        findViewById(R.id.btnRefreshStatus).setOnClickListener(v -> loadStatus());
+        findViewById(R.id.btnRefreshStatus).setOnClickListener(v -> {
+            if (!PrinterWifiHelper.isWifiEnabled(this)) {
+                PrinterWifiHelper.showWifiDisabledDialog(this);
+                return;
+            }
+            loadStatus();
+        });
         findViewById(R.id.rowPrinterSelect).setOnClickListener(v -> openPrinterPicker());
         findViewById(R.id.btnNozzleCheck).setOnClickListener(v -> printNozzleCheck());
         findViewById(R.id.btnWebConfig).setOnClickListener(v -> openHardwareMaintenance());
@@ -335,18 +341,19 @@ public class StatusActivity extends AppCompatActivity {
             final String report = sb.toString();
             mainHandler.post(() -> {
                 if (isFinishing()) return;
-                new MaterialAlertDialogBuilder(this)
-                        .setTitle("Connection Diagnostics")
-                        .setMessage(report)
-                        .setPositiveButton("Copy Report", (d, w) -> {
+                AppDialog.confirm(
+                        this,
+                        "Connection Diagnostics",
+                        report,
+                        "Close",
+                        "Copy Report",
+                        () -> {
                             android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                             if (cm != null) {
                                 cm.setPrimaryClip(android.content.ClipData.newPlainText("Printer Diagnostics", report));
                                 Toast.makeText(this, "Diagnostics copied!", Toast.LENGTH_SHORT).show();
                             }
-                        })
-                        .setNegativeButton("Close", null)
-                        .show();
+                        });
             });
         });
     }
@@ -378,15 +385,16 @@ public class StatusActivity extends AppCompatActivity {
                         + "• Nozzle Check: Settings → Maintenance → Print Head Nozzle Check\n"
                         + "• Head Cleaning: Settings → Maintenance → Print Head Cleaning\n"
                         + "• Power Cleaning: Settings → Maintenance → Power Cleaning (if streaks persist)";
-                new MaterialAlertDialogBuilder(this)
-                        .setTitle("Nozzle Check & Head Cleaning")
-                        .setMessage(msg)
-                        .setPositiveButton("Open Printer Web Page", (d, w) -> {
+                AppDialog.confirm(
+                        this,
+                        "Nozzle Check & Head Cleaning",
+                        msg,
+                        "Close",
+                        "Open Printer Web Page",
+                        () -> {
                             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(webUrl));
                             startActivity(i);
-                        })
-                        .setNegativeButton("Close", null)
-                        .show();
+                        });
             });
         });
     }

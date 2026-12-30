@@ -24,9 +24,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import me.print.ui.AppDialog;
 import java.io.File;
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
@@ -392,19 +391,22 @@ public class PrintActivity extends AppCompatActivity {
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
         input.setText(String.valueOf(item.copies));
         input.selectAll();
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Copies for Photo " + (idx + 1))
-                .setMessage("Enter copies (1–99) for this photo.")
-                .setView(input)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Set", (d, w) -> {
+        AppDialog.customView(
+                this,
+                "Copies for Photo " + (idx + 1),
+                "Enter copies (1–99) for this photo.",
+                input,
+                true,
+                "Cancel",
+                null,
+                "Set",
+                () -> {
                     try {
                         int val = Integer.parseInt(input.getText().toString().trim());
                         item.setCopies(val);
                     } catch (Exception ignored) {}
                     renderFilmstrip();
-                })
-                .show();
+                });
     }
 
     private void addExtraPhoto(Uri uri) {
@@ -548,12 +550,12 @@ public class PrintActivity extends AppCompatActivity {
                     mainHandler.post(() -> {
                         if (isFinishing()) return;
                         btnPrint.setEnabled(false);
-                        new MaterialAlertDialogBuilder(this)
+                        new AppDialog.Builder(this)
                                 .setTitle("Cannot Convert Document")
                                 .setMessage(e.getMessage() != null
                                         ? e.getMessage()
                                         : "This Office document format cannot be converted locally.")
-                                .setPositiveButton("Open in Another App", (d, w) -> {
+                                .setPositiveButton("Open in Another App", () -> {
                                     try {
                                         Intent view = new Intent(Intent.ACTION_VIEW);
                                         view.setDataAndType(sourceUri, mime.isEmpty() ? "*/*" : mime);
@@ -564,7 +566,7 @@ public class PrintActivity extends AppCompatActivity {
                                     }
                                     finish();
                                 })
-                                .setNegativeButton("Close", (d, w) -> finish())
+                                .setNegativeButton("Close", this::finish)
                                 .show();
                     });
                 }
@@ -685,67 +687,62 @@ public class PrintActivity extends AppCompatActivity {
                 ? errorMessage
                 : "This PDF is locked (e.g., Aadhaar card). Enter the password to open and print it.";
 
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+        final AppDialog.Builder pwdBuilder = new AppDialog.Builder(this)
                 .setTitle("Password Required")
                 .setMessage(message)
                 .setView(container)
                 .setCancelable(false)
-                .setNegativeButton("Cancel", (d, w) -> finish())
-                .setPositiveButton("Open", null)
-                .create();
-
-        dialog.setOnShowListener(d -> {
-            Button openBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            openBtn.setOnClickListener(v -> {
-                String pwd = input.getText() == null ? "" : input.getText().toString();
-                if (pwd.isEmpty()) {
-                    input.setError("Please enter the password");
-                    return;
+                .setNegativeButton("Cancel", this::finish);
+        final android.app.Dialog[] dialogRef = new android.app.Dialog[1];
+        pwdBuilder.setPositiveButtonKeepOpen("Open", () -> {
+            String pwd = input.getText() == null ? "" : input.getText().toString();
+            if (pwd.isEmpty()) {
+                input.setError("Please enter the password");
+                return;
+            }
+            TextView openBtn = pwdBuilder.getPositiveButtonView();
+            if (openBtn != null) openBtn.setEnabled(false);
+            txtPrintStatus.setText("Unlocking PDF...");
+            executor.execute(() -> {
+                try {
+                    File unlocked = PdfPasswordHelper.unlockToTempFile(this, fileUri, pwd);
+                    File oldTemp = tempUnlockedPdf;
+                    tempUnlockedPdf = unlocked;
+                    PdfPasswordHelper.deleteQuietly(oldTemp);
+                    fileUri = Uri.fromFile(unlocked);
+                    rangeInitialized = false;
+                    mainHandler.post(() -> {
+                        if (dialogRef[0] != null && dialogRef[0].isShowing()) {
+                            try { dialogRef[0].dismiss(); } catch (Exception ignored) {}
+                        }
+                        txtPrintStatus.setText("PDF unlocked");
+                        renderPdfPreviewPage(0);
+                    });
+                } catch (PdfPasswordHelper.WrongPasswordException wp) {
+                    mainHandler.post(() -> {
+                        if (dialogRef[0] != null && dialogRef[0].isShowing()) {
+                            try { dialogRef[0].dismiss(); } catch (Exception ignored) {}
+                        }
+                        txtPrintStatus.setText("");
+                        showPdfPasswordDialog("Incorrect password. Please try again.");
+                    });
+                } catch (Exception ex) {
+                    mainHandler.post(() -> {
+                        if (dialogRef[0] != null && dialogRef[0].isShowing()) {
+                            try { dialogRef[0].dismiss(); } catch (Exception ignored) {}
+                        }
+                        txtPrintStatus.setText("Could not unlock PDF");
+                        new AppDialog.Builder(this)
+                                .setTitle("Could Not Open PDF")
+                                .setMessage("Unable to unlock this PDF file. Please check the file and try again.")
+                                .setPositiveButton("Retry", () -> showPdfPasswordDialog(null))
+                                .setNegativeButton("Close", this::finish)
+                                .show();
+                    });
                 }
-                openBtn.setEnabled(false);
-                txtPrintStatus.setText("Unlocking PDF...");
-                executor.execute(() -> {
-                    try {
-                        File unlocked = PdfPasswordHelper.unlockToTempFile(this, fileUri, pwd);
-                        File oldTemp = tempUnlockedPdf;
-                        tempUnlockedPdf = unlocked;
-                        PdfPasswordHelper.deleteQuietly(oldTemp);
-                        fileUri = Uri.fromFile(unlocked);
-                        rangeInitialized = false;
-                        mainHandler.post(() -> {
-                            if (dialog.isShowing()) {
-                                try { dialog.dismiss(); } catch (Exception ignored) {}
-                            }
-                            txtPrintStatus.setText("PDF unlocked");
-                            renderPdfPreviewPage(0);
-                        });
-                    } catch (PdfPasswordHelper.WrongPasswordException wp) {
-                        mainHandler.post(() -> {
-                            if (dialog.isShowing()) {
-                                try { dialog.dismiss(); } catch (Exception ignored) {}
-                            }
-                            txtPrintStatus.setText("");
-                            showPdfPasswordDialog("Incorrect password. Please try again.");
-                        });
-                    } catch (Exception ex) {
-                        mainHandler.post(() -> {
-                            if (dialog.isShowing()) {
-                                try { dialog.dismiss(); } catch (Exception ignored) {}
-                            }
-                            txtPrintStatus.setText("Could not unlock PDF");
-                            new MaterialAlertDialogBuilder(this)
-                                    .setTitle("Could Not Open PDF")
-                                    .setMessage("Unable to unlock this PDF file. Please check the file and try again.")
-                                    .setPositiveButton("Retry", (d2, w2) -> showPdfPasswordDialog(null))
-                                    .setNegativeButton("Close", (d2, w2) -> finish())
-                                    .show();
-                        });
-                    }
-                });
             });
         });
-
-        dialog.show();
+        dialogRef[0] = pwdBuilder.show();
     }
 
     private String resolveActivePageRange(int totalPages) {
@@ -826,12 +823,13 @@ public class PrintActivity extends AppCompatActivity {
             printer = LocalPrefs.loadPrinter(this);
         }
         if (printer == null) {
-            new MaterialAlertDialogBuilder(this)
-                    .setTitle("Printer Is Not Selected")
-                    .setMessage("Tap the Settings gear above to pick a live printer, or add one on the Home screen.")
-                    .setPositiveButton("Open Settings", (d, w) -> openSettingsScreen())
-                    .setNegativeButton("Close", null)
-                    .show();
+            AppDialog.confirm(
+                    this,
+                    "Printer Is Not Selected",
+                    "Tap the Settings gear above to pick a live printer, or add one on the Home screen.",
+                    "Close",
+                    "Open Settings",
+                    this::openSettingsScreen);
             return;
         }
         // Print directly to the currently selected printer (no second chooser popup)
@@ -925,14 +923,12 @@ public class PrintActivity extends AppCompatActivity {
                 } else {
                     showLabels.addAll(availableLabels);
                 }
-                ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                        this, android.R.layout.simple_list_item_1, showLabels);
-
-                new MaterialAlertDialogBuilder(this)
-                        .setTitle(availableList.size() > 1 ? "Choose Printer" : "Select Printer")
-                        .setAdapter(adapter, (d, which) -> dispatchToPrinter(showPrinters.get(which)))
-                        .setNegativeButton("Cancel", null)
-                        .show();
+                me.print.ui.BoxPickerDialog.show(
+                        this,
+                        availableList.size() > 1 ? "Choose Printer" : "Select Printer",
+                        showLabels.toArray(new String[0]),
+                        -1,
+                        which -> dispatchToPrinter(showPrinters.get(which)));
             });
         });
     }
@@ -1096,34 +1092,30 @@ public class PrintActivity extends AppCompatActivity {
             }
         };
 
-        AlertDialog progressDlg = new MaterialAlertDialogBuilder(this)
+        final AppDialog.Builder progBuilder = new AppDialog.Builder(this)
                 .setTitle("Printing to " + targetPrinter.getDisplayModel())
                 .setView(box)
-                .setCancelable(false)
-                .setNegativeButton("Cancel Job", null)
-                .create();
-        progressDlg.setOnShowListener(dlg -> {
-            Button cancelBtn = progressDlg.getButton(AlertDialog.BUTTON_NEGATIVE);
-            cancelBtn.setOnClickListener(v -> {
-                if (!cancelled.compareAndSet(false, true)) return;
-                cancelBtn.setEnabled(false);
-                txtStage.setText("Cancelling...");
-                txtPrintStatus.setText("Cancelling...");
-                // Immediately abort active upload socket on cancelExecutor
-                try {
-                    cancelExecutor.execute(() -> {
-                        IppClient.abortConnection(activeConn);
-                        int jid = activeJobId[0];
-                        String juri = activeJobUri[0];
-                        boolean hasUri = juri != null && !juri.trim().isEmpty();
-                        if ((jid > 0 || hasUri) && cancelAttempted.compareAndSet(false, true)) {
-                            cancelAndConfirm.apply(jid, hasUri ? juri : null);
-                        }
-                    });
-                } catch (Exception ignored) {}
-            });
+                .setCancelable(false);
+        progBuilder.setNegativeButtonKeepOpen("Cancel Job", () -> {
+            if (!cancelled.compareAndSet(false, true)) return;
+            TextView cancelBtn = progBuilder.getNegativeButtonView();
+            if (cancelBtn != null) cancelBtn.setEnabled(false);
+            txtStage.setText("Cancelling...");
+            txtPrintStatus.setText("Cancelling...");
+            // Immediately abort active upload socket on cancelExecutor
+            try {
+                cancelExecutor.execute(() -> {
+                    IppClient.abortConnection(activeConn);
+                    int jid = activeJobId[0];
+                    String juri = activeJobUri[0];
+                    boolean hasUri = juri != null && !juri.trim().isEmpty();
+                    if ((jid > 0 || hasUri) && cancelAttempted.compareAndSet(false, true)) {
+                        cancelAndConfirm.apply(jid, hasUri ? juri : null);
+                    }
+                });
+            } catch (Exception ignored) {}
         });
-        progressDlg.show();
+        final android.app.Dialog progressDlg = progBuilder.show();
 
         final int[] monotonicTotal = new int[]{0};
         final String[] currentTotalHeader = new String[]{"Total · Overall"};
@@ -1396,18 +1388,18 @@ public class PrintActivity extends AppCompatActivity {
                         if (settings.duplexIdx != 0) {
                             final AtomicBoolean allowOneSided = new AtomicBoolean(false);
                             final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
-                            mainHandler.post(() -> new MaterialAlertDialogBuilder(this)
+                            mainHandler.post(() -> new AppDialog.Builder(this)
                                     .setTitle("2-Sided Printing Unavailable")
                                     .setMessage("This printer rejected raw PDF format (0x040A). Printing pages as images will be ONE-SIDED only.\n\nContinue one-sided?")
-                                    .setPositiveButton("Continue One-Sided", (d1, w1) -> {
+                                    .setPositiveButton("Continue One-Sided", () -> {
                                         allowOneSided.set(true);
                                         latch.countDown();
                                     })
-                                    .setNegativeButton("Cancel", (d1, w1) -> {
+                                    .setNegativeButton("Cancel", () -> {
                                         cancelled.set(true);
                                         latch.countDown();
                                     })
-                                    .setOnCancelListener(d1 -> {
+                                    .setOnCancel(() -> {
                                         cancelled.set(true);
                                         latch.countDown();
                                     })

@@ -38,7 +38,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import me.print.ui.AppDialog;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -455,12 +455,12 @@ public class ScanActivity extends AppCompatActivity {
         sbContrast.setOnSeekBarChangeListener(listener);
         chkAuto.setOnCheckedChangeListener((b, c) -> previewUpdate.run());
 
-        new MaterialAlertDialogBuilder(this)
+        new AppDialog.Builder(this)
                 .setTitle("Adjust Scan")
                 .setView(panel)
-                .setNegativeButton("Cancel", (dlg, w) -> imgScanned.clearColorFilter())
-                .setOnCancelListener(dlg -> imgScanned.clearColorFilter())
-                .setPositiveButton("Apply", (dlg, w) -> {
+                .setNegativeButton("Cancel", () -> imgScanned.clearColorFilter())
+                .setOnCancel(() -> imgScanned.clearColorFilter())
+                .setPositiveButton("Apply", () -> {
                     float bright = sbBright.getProgress() - 100f;
                     float contrast = 0.5f + (sbContrast.getProgress() / 100f);
                     boolean auto = chkAuto.isChecked();
@@ -702,17 +702,21 @@ public class ScanActivity extends AppCompatActivity {
         rg.check(defaultPdf ? rbPdf.getId() : rbJpg.getId());
         panel.addView(rg);
 
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Save Scan")
-                .setView(panel)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Save", (dlg, w) -> {
+        AppDialog.customView(
+                this,
+                "Save Scan",
+                null,
+                panel,
+                true,
+                "Cancel",
+                null,
+                "Save",
+                () -> {
                     String name = edtName.getText() == null ? defaultName : edtName.getText().toString().trim();
                     if (name.isEmpty()) name = defaultName;
                     boolean savePdf = rg.getCheckedRadioButtonId() == rbPdf.getId();
                     saveWithOptions(name, savePdf, multi && !savePdf);
-                })
-                .show();
+                });
     }
 
     private void saveWithOptions(String baseName, boolean asPdf, boolean multipleJpegs) {

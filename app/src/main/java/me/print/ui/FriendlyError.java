@@ -3,7 +3,6 @@ package me.print.ui;
 import android.app.Activity;
 import android.content.Intent;
 import android.provider.Settings;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 /**
  * Converts technical HTTP/IPP/TLS error strings into warm, plain English messages
@@ -79,15 +78,15 @@ public class FriendlyError {
         if (activity == null || activity.isFinishing()) return;
         Described d = describe(rawError);
 
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity)
+        AppDialog.Builder builder = new AppDialog.Builder(activity)
                 .setTitle(d.title)
                 .setMessage(d.message)
                 .setNegativeButton("Close", null);
 
         if (actionLabel != null && onAction != null) {
-            builder.setPositiveButton(actionLabel, (dlg, w) -> onAction.run());
+            builder.setPositiveButton(actionLabel, onAction);
         } else if (d.title.equals("Printer Not Connected") || d.title.equals("Cannot Reach Scanner")) {
-            builder.setPositiveButton("Open Wi-Fi Settings", (dlg, w) -> {
+            builder.setPositiveButton("Open Wi-Fi Settings", () -> {
                 try {
                     activity.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
                 } catch (Exception ignored) {}
@@ -95,12 +94,8 @@ public class FriendlyError {
         }
 
         if (!d.rawDetails.isEmpty()) {
-            builder.setNeutralButton("Details", (dlg, w) ->
-                    new MaterialAlertDialogBuilder(activity)
-                            .setTitle("Technical Details")
-                            .setMessage(d.rawDetails)
-                            .setPositiveButton("OK", null)
-                            .show());
+            builder.setNeutralButton("Details", () ->
+                    AppDialog.info(activity, "Technical Details", d.rawDetails, "OK", null));
         }
 
         builder.show();

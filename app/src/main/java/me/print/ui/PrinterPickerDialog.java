@@ -27,7 +27,6 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -70,6 +69,10 @@ public final class PrinterPickerDialog {
     public static void show(Activity activity, PrinterInfo activePrinter, String title,
                             boolean useCustomActions, Callbacks callbacks) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (!PrinterWifiHelper.isWifiEnabled(activity)) {
+            PrinterWifiHelper.showWifiDisabledDialog(activity);
+            return;
+        }
 
         float d = activity.getResources().getDisplayMetrics().density;
         Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -516,10 +519,16 @@ public final class PrinterPickerDialog {
         edtName.setSingleLine(true);
         box.addView(edtName);
 
-        new MaterialAlertDialogBuilder(activity)
-                .setTitle("Enter Printer IP")
-                .setView(box)
-                .setPositiveButton("Save & Select", (d, w) -> {
+        AppDialog.customView(
+                activity,
+                "Enter Printer IP",
+                null,
+                box,
+                true,
+                "Cancel",
+                null,
+                "Save & Select",
+                () -> {
                     String ip = edtIp.getText().toString().trim();
                     if (ip.isEmpty()) return;
                     String name = edtName.getText().toString().trim();
@@ -529,9 +538,7 @@ public final class PrinterPickerDialog {
                     p.supportsScan = true;
                     LocalPrefs.savePrinter(activity, p);
                     if (callbacks != null) callbacks.onPick(p);
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                });
     }
 
     private static void showQuickManageSavedDialog(Activity activity) {

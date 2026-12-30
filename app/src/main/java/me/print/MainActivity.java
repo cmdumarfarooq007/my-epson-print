@@ -27,7 +27,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import me.print.ui.AppDialog;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -592,36 +592,36 @@ public class MainActivity extends AppCompatActivity {
             String wifi = (p.wifiSsid != null && !p.wifiSsid.isEmpty()) ? (" · " + p.wifiSsid) : "";
             items[i] = p.getDisplayModel() + " (" + p.host + wifi + ")";
         }
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Manage Saved Printers")
-                .setItems(items, (d, which) -> {
-                    PrinterInfo p = saved.get(which);
-                    new MaterialAlertDialogBuilder(this)
-                            .setTitle(p.getDisplayModel())
-                            .setItems(new String[]{"Edit IP / Wi-Fi Direct", "Reset TLS Certificate Pin", "Delete Printer"}, (d2, action) -> {
-                                if (action == 0) {
-                                    showManualIpDialog(p);
-                                } else if (action == 1) {
-                                    me.print.net.LanHttp.clearPin(this, p.getUniqueKey());
-                                    Toast.makeText(this, "Cleared pinned cert for " + p.getDisplayModel(), Toast.LENGTH_SHORT).show();
-                                } else {
-                                    LocalPrefs.deletePrinter(this, p.getUniqueKey());
-                                    currentPrinter = LocalPrefs.loadPrinter(this);
-                                    refreshLiveDiscovery();
-                                    Toast.makeText(this, "Removed " + p.getDisplayModel(), Toast.LENGTH_SHORT).show();
-                                }
-                            }).show();
-                })
-                .setNeutralButton(toggleLabel, (d, w) -> {
-                    boolean next = !showingAll;
-                    LocalPrefs.setShowAllNearbyPrinters(this, next);
-                    Toast.makeText(this, next
-                            ? "Showing all nearby printers"
-                            : "Showing My Printers only", Toast.LENGTH_SHORT).show();
-                    refreshLiveDiscovery();
-                })
-                .setNegativeButton("Close", null)
-                .show();
+        List<String> manageOpts = new ArrayList<>();
+        manageOpts.add(toggleLabel);
+        for (int i = 0; i < items.length; i++) manageOpts.add(items[i]);
+        me.print.ui.BoxPickerDialog.show(this, "Manage Saved Printers",
+                manageOpts.toArray(new String[0]), -1, idx -> {
+                    if (idx == 0) {
+                        boolean next = !showingAll;
+                        LocalPrefs.setShowAllNearbyPrinters(this, next);
+                        Toast.makeText(this, next
+                                ? "Showing all nearby printers"
+                                : "Showing My Printers only", Toast.LENGTH_SHORT).show();
+                        refreshLiveDiscovery();
+                        return;
+                    }
+                    PrinterInfo p = saved.get(idx - 1);
+                    String[] actions = new String[]{"Edit IP / Wi-Fi Direct", "Reset TLS Certificate Pin", "Delete Printer"};
+                    me.print.ui.BoxPickerDialog.show(this, p.getDisplayModel(), actions, -1, action -> {
+                        if (action == 0) {
+                            showManualIpDialog(p);
+                        } else if (action == 1) {
+                            me.print.net.LanHttp.clearPin(this, p.getUniqueKey());
+                            Toast.makeText(this, "Cleared pinned cert for " + p.getDisplayModel(), Toast.LENGTH_SHORT).show();
+                        } else {
+                            LocalPrefs.deletePrinter(this, p.getUniqueKey());
+                            currentPrinter = LocalPrefs.loadPrinter(this);
+                            refreshLiveDiscovery();
+                            Toast.makeText(this, "Removed " + p.getDisplayModel(), Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                });
     }
 
     private void showManualIpDialog(PrinterInfo editing) {
@@ -650,11 +650,16 @@ public class MainActivity extends AppCompatActivity {
         if (editing != null && editing.wifiPassword != null) edtPass.setText(editing.wifiPassword);
         box.addView(edtPass);
 
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(editing == null ? "Add Printer by IP" : "Edit Printer")
-                .setMessage("Add a Wi-Fi Direct SSID to auto-switch Wi-Fi when you tap this printer.")
-                .setView(box)
-                .setPositiveButton("Save & Connect", (d, w) -> {
+        AppDialog.customView(
+                this,
+                editing == null ? "Add Printer by IP" : "Edit Printer",
+                "Add a Wi-Fi Direct SSID to auto-switch Wi-Fi when you tap this printer.",
+                box,
+                true,
+                "Cancel",
+                null,
+                "Save & Connect",
+                () -> {
                     String ip = edtIp.getText().toString().trim();
                     String name = edtName.getText().toString().trim();
                     String ssid = edtSsid.getText().toString().trim();
@@ -686,8 +691,6 @@ public class MainActivity extends AppCompatActivity {
                     if (!ssid.isEmpty()) {
                         requestLocationIfNeededForWifiDirect();
                     }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                });
     }
 }

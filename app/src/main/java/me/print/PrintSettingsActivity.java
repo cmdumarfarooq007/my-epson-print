@@ -29,7 +29,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.card.MaterialCardView;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import me.print.ui.AppDialog;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -124,6 +124,10 @@ public class PrintSettingsActivity extends AppCompatActivity {
         findViewById(R.id.btnSettingsDone).setOnClickListener(v -> finishWithResult());
         findViewById(R.id.btnSettingsEnterIp).setOnClickListener(v -> showQuickEnterIpDialog());
         btnRefresh.setOnClickListener(v -> {
+            if (!PrinterWifiHelper.isWifiEnabled(this)) {
+                PrinterWifiHelper.showWifiDisabledDialog(this);
+                return;
+            }
             v.animate().rotationBy(360f).setDuration(450).start();
             startLiveDiscovery();
         });
@@ -431,10 +435,16 @@ public class PrintSettingsActivity extends AppCompatActivity {
         edtName.setSingleLine(true);
         box.addView(edtName);
 
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Enter Printer IP")
-                .setView(box)
-                .setPositiveButton("Save & Select", (d, w) -> {
+        AppDialog.customView(
+                this,
+                "Enter Printer IP",
+                null,
+                box,
+                true,
+                "Cancel",
+                null,
+                "Save & Select",
+                () -> {
                     String ip = edtIp.getText().toString().trim();
                     if (ip.isEmpty()) return;
                     String name = edtName.getText().toString().trim();
@@ -444,9 +454,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
                     p.supportsScan = true;
                     livePrinters.add(p);
                     switchToPrinter(p);
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                });
     }
 
     private void finishWithResult() {
@@ -672,10 +680,10 @@ public class PrintSettingsActivity extends AppCompatActivity {
         box.addView(lblTo);
         box.addView(edtTo);
 
-        new MaterialAlertDialogBuilder(this)
+        new AppDialog.Builder(this)
                 .setTitle("Printing Range (1–" + pageCount + ")")
                 .setView(box)
-                .setPositiveButton("Apply", (dlg, w) -> {
+                .setPositiveButton("Apply", () -> {
                     try {
                         int f = Integer.parseInt(edtFrom.getText().toString().trim());
                         int t = Integer.parseInt(edtTo.getText().toString().trim());
@@ -690,7 +698,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
                     }
                     renderRows();
                 })
-                .setNeutralButton("Print All", (dlg, w) -> {
+                .setNeutralButton("Print All", () -> {
                     pageFrom = 1;
                     pageTo = pageCount;
                     renderRows();
