@@ -2,6 +2,7 @@ package me.print;
 
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -139,8 +140,8 @@ public class StatusActivity extends AppCompatActivity {
                 } else if (st.stateCode == 5) {
                     txtStatusState.setText("Attention");
                     txtStatusState.setTextColor(Color.parseColor("#C5221F"));
-                    me.print.util.PrinterAlertMapper.Alert alert =
-                            me.print.util.PrinterAlertMapper.mostSevere(st.stateReasons);
+                    me.print.model.PrinterAlertMapper.Alert alert =
+                            me.print.model.PrinterAlertMapper.mostSevere(st.stateReasons);
                     if (alert != null) {
                         txtStatusReasons.setText(alert.title + " — " + alert.guidance);
                     } else {

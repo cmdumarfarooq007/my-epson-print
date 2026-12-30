@@ -362,7 +362,7 @@ public class ScanActivity extends AppCompatActivity {
         if (!scannedPageFiles.isEmpty() || (lastScanFile != null && lastScanFile.exists())) {
             AppDialog.confirm(this, "Discard Scan?",
                     "Leaving now will discard your unsaved scanned pages.",
-                    "Stay", null, "Discard", this::finish);
+                    "Stay", "Discard", this::finish);
         } else {
             finish();
         }
@@ -377,7 +377,7 @@ public class ScanActivity extends AppCompatActivity {
         if (scannedPageFiles.isEmpty()) return;
         AppDialog.confirm(this, "Delete Page?",
                 "Remove page " + (activePageIdx + 1) + " from this scan?",
-                "Cancel", null, "Delete", this::deleteActivePageConfirmed);
+                "Cancel", "Delete", this::deleteActivePageConfirmed);
     }
 
     private void deleteActivePageConfirmed() {
