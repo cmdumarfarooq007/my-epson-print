@@ -54,7 +54,7 @@ public class StatusActivity extends AppCompatActivity {
         findViewById(R.id.btnRefreshStatus).setOnClickListener(v -> loadStatus());
         findViewById(R.id.rowPrinterSelect).setOnClickListener(v -> openPrinterPicker());
         findViewById(R.id.btnNozzleCheck).setOnClickListener(v -> printNozzleCheck());
-        findViewById(R.id.btnWebConfig).setOnClickListener(v -> openWebConfig());
+        findViewById(R.id.btnWebConfig).setOnClickListener(v -> openHardwareMaintenance());
         findViewById(R.id.btnDiagnostics).setOnClickListener(v -> runDiagnostics());
 
         if (printer != null) {
@@ -242,12 +242,12 @@ public class StatusActivity extends AppCompatActivity {
 
     private void printNozzleCheck() {
         if (printer == null) return;
-        Toast.makeText(this, "Sending CMYK Nozzle Check...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Sending CMYK Test Page...", Toast.LENGTH_SHORT).show();
         executor.execute(() -> {
             try {
                 byte[] pdf = PrintHelper.renderNozzleCheckPdf(printer.getDisplayModel());
                 IppClient.PrintOptions opts = new IppClient.PrintOptions();
-                opts.jobName = "Nozzle Check";
+                opts.jobName = "Print Test Page (CMYK)";
                 opts.documentFormat = "application/pdf";
                 opts.copies = 1;
                 opts.media = "iso_a4_210x297mm";
@@ -262,7 +262,7 @@ public class StatusActivity extends AppCompatActivity {
                 final IppClient.PrintResult finalRes = res;
                 mainHandler.post(() -> {
                     if (finalRes.ok) {
-                        Toast.makeText(this, "Nozzle check sent!", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "CMYK test page sent!", Toast.LENGTH_SHORT).show();
                     } else {
                         me.print.ui.FriendlyError.show(this, finalRes.message, "Retry", this::printNozzleCheck);
                     }
@@ -338,6 +338,46 @@ public class StatusActivity extends AppCompatActivity {
                                 cm.setPrimaryClip(android.content.ClipData.newPlainText("Printer Diagnostics", report));
                                 Toast.makeText(this, "Diagnostics copied!", Toast.LENGTH_SHORT).show();
                             }
+                        })
+                        .setNegativeButton("Close", null)
+                        .show();
+            });
+        });
+    }
+
+    private void openHardwareMaintenance() {
+        if (printer == null) {
+            Toast.makeText(this, "Select a printer first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "Checking printer maintenance access...", Toast.LENGTH_SHORT).show();
+        final PrinterInfo target = printer;
+        executor.execute(() -> {
+            me.print.net.EpsonMaintenanceClient.ProbeResult probe =
+                    me.print.net.EpsonMaintenanceClient.probeMaintenance(target);
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                String webUrl = (probe.url != null && !probe.url.isEmpty())
+                        ? probe.url : target.getWebConfigUrl();
+                String statusNote;
+                if (probe.status == me.print.net.EpsonMaintenanceClient.Status.ENDPOINT_OPEN) {
+                    statusNote = "Your printer exposes maintenance inside its web page. Tap below to open it.";
+                } else if (probe.status == me.print.net.EpsonMaintenanceClient.Status.AUTH_REQUIRED) {
+                    statusNote = "Your printer requires its administrator login in WebConfig before running maintenance.";
+                } else {
+                    statusNote = "Direct Nozzle Check / Head Cleaning isn't exposed over IPP on this firmware.";
+                }
+                String msg = statusNote + "\n\n"
+                        + "On the printer panel (" + target.getDisplayModel() + "):\n"
+                        + "• Nozzle Check: Settings → Maintenance → Print Head Nozzle Check\n"
+                        + "• Head Cleaning: Settings → Maintenance → Print Head Cleaning\n"
+                        + "• Power Cleaning: Settings → Maintenance → Power Cleaning (if streaks persist)";
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle("Nozzle Check & Head Cleaning")
+                        .setMessage(msg)
+                        .setPositiveButton("Open Printer Web Page", (d, w) -> {
+                            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(webUrl));
+                            startActivity(i);
                         })
                         .setNegativeButton("Close", null)
                         .show();
