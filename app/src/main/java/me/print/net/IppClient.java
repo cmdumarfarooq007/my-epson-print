@@ -162,9 +162,27 @@ public class IppClient {
                 String mType = i < types.size() ? types.get(i) : "";
                 status.inkLevels.add(new PrinterInfo.InkLevel(n, lvl, hex, mType));
             }
-            if (status.ok && status.inkLevels.isEmpty()) {
-                // Fallback to SNMPv2c Printer-MIB (UDP 161) when IPP omits marker-levels
-                status.inkLevels.addAll(SnmpClient.fetchInkLevels(printer.host));
+            if (status.ok) {
+                boolean hasWaste = false;
+                for (PrinterInfo.InkLevel il : status.inkLevels) {
+                    if (il.isWaste) {
+                        hasWaste = true;
+                        break;
+                    }
+                }
+                if (status.inkLevels.isEmpty() || !hasWaste) {
+                    // Fallback to SNMPv2c Printer-MIB (UDP 161) when IPP omits ink OR Maintenance Box
+                    List<PrinterInfo.InkLevel> snmpLevels = SnmpClient.fetchInkLevels(printer.host);
+                    if (status.inkLevels.isEmpty()) {
+                        status.inkLevels.addAll(snmpLevels);
+                    } else {
+                        for (PrinterInfo.InkLevel sil : snmpLevels) {
+                            if (sil.isWaste) {
+                                status.inkLevels.add(sil);
+                            }
+                        }
+                    }
+                }
             }
             if (!status.ok) {
                 status.errorMessage = friendlyIppError(parsed.statusCode, "");

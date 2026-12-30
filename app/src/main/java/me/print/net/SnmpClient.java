@@ -18,9 +18,10 @@ public final class SnmpClient {
     private static final int SNMP_PORT = 161;
     private static final int TIMEOUT_MS = 900;
     private static final String COMMUNITY = "public";
-    private static final int MAX_SUPPLIES = 6;
+    private static final int MAX_SUPPLIES = 8;
 
     // 1.3.6.1.2.1.43.11.1.1.<col>.1.<idx>
+    private static final int[] OID_TYPE = {1, 3, 6, 1, 2, 1, 43, 11, 1, 1, 5, 1};
     private static final int[] OID_DESC = {1, 3, 6, 1, 2, 1, 43, 11, 1, 1, 6, 1};
     private static final int[] OID_MAX = {1, 3, 6, 1, 2, 1, 43, 11, 1, 1, 8, 1};
     private static final int[] OID_LEVEL = {1, 3, 6, 1, 2, 1, 43, 11, 1, 1, 9, 1};
@@ -44,8 +45,12 @@ public final class SnmpClient {
 
                 Object maxVal = getSingle(socket, addr, append(OID_MAX, i), 200 + i);
                 Object lvlVal = getSingle(socket, addr, append(OID_LEVEL, i), 300 + i);
+                Object typeVal = getSingle(socket, addr, append(OID_TYPE, i), 400 + i);
                 int max = (maxVal instanceof Integer) ? (Integer) maxVal : 100;
                 int cur = (lvlVal instanceof Integer) ? (Integer) lvlVal : -1;
+                int typeCode = (typeVal instanceof Integer) ? (Integer) typeVal : 0;
+                // RFC 3805 PrtMarkerSuppliesTypeTC: 4 = wasteToner, 5 = wasteInk, 18 = wasteWax
+                String mType = (typeCode == 4 || typeCode == 5 || typeCode == 18) ? "waste-ink" : "";
                 int pct;
                 if (cur < 0) {
                     pct = cur;
@@ -54,7 +59,7 @@ public final class SnmpClient {
                 } else {
                     pct = Math.max(0, Math.min(100, cur));
                 }
-                levels.add(new PrinterInfo.InkLevel(name, pct, guessColor(name)));
+                levels.add(new PrinterInfo.InkLevel(name, pct, guessColor(name), mType));
             }
         } catch (Exception ignored) {}
         return levels;

@@ -310,6 +310,18 @@ public class StatusActivity extends AppCompatActivity {
             sb.append("Formats: ").append(st.supportedFormats).append("\n");
             sb.append("Sides: ").append(st.supportedSides).append("\n");
             sb.append("Reasons: ").append(st.stateReasons).append("\n");
+            sb.append("Markers:\n");
+            if (st.inkLevels.isEmpty()) {
+                sb.append("  (none)\n");
+            } else {
+                for (PrinterInfo.InkLevel il : st.inkLevels) {
+                    sb.append("  - ").append(il.name)
+                            .append(" | lvl=").append(il.level)
+                            .append(" | type=").append(il.markerType)
+                            .append(" | waste=").append(il.isWaste)
+                            .append("\n");
+                }
+            }
 
             sb.append("\n--- eSCL (Scan) ---\n");
             sb.append(me.print.net.EsclClient.getDiagnostics(target));
