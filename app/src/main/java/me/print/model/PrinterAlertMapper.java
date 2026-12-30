@@ -58,7 +58,7 @@ public final class PrinterAlertMapper {
                     true,
                     rawReason);
         }
-        if (key.contains("cover-open") || key.contains("door-open")) {
+        if (key.contains("cover-open") || key.contains("door-open") || key.contains("interlock-open")) {
             return new Alert(
                     "Cover Open",
                     "Close the printer scanner unit / cover.",
@@ -98,6 +98,21 @@ public final class PrinterAlertMapper {
                     "Ink Low",
                     "One or more ink tanks are running low.",
                     false,
+                    rawReason);
+        }
+        if (key.contains("cleaning-page-requested")) {
+            return new Alert(
+                    "Head Cleaning in Progress",
+                    "Please wait until printer maintenance finishes.",
+                    false,
+                    rawReason);
+        }
+        String rawLower = rawReason == null ? "" : rawReason.trim().toLowerCase();
+        if (key.contains("paused") || rawLower.contains("other-error")) {
+            return new Alert(
+                    "Printer Paused / Error",
+                    "Check the printer display and clear any alert to continue.",
+                    true,
                     rawReason);
         }
         return null;

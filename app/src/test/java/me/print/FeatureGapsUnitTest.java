@@ -61,6 +61,26 @@ public class FeatureGapsUnitTest {
         assertEquals("Maintenance Box Full", wasteFull.title);
         assertTrue(wasteFull.blocking);
 
+        PrinterAlertMapper.Alert interlock = PrinterAlertMapper.mapSingle("interlock-open-error");
+        assertNotNull(interlock);
+        assertEquals("Cover Open", interlock.title);
+        assertTrue(interlock.blocking);
+
+        PrinterAlertMapper.Alert cleaning = PrinterAlertMapper.mapSingle("cleaning-page-requested-warning");
+        assertNotNull(cleaning);
+        assertEquals("Head Cleaning in Progress", cleaning.title);
+        assertFalse(cleaning.blocking);
+
+        PrinterAlertMapper.Alert paused = PrinterAlertMapper.mapSingle("paused");
+        assertNotNull(paused);
+        assertEquals("Printer Paused / Error", paused.title);
+        assertTrue(paused.blocking);
+
+        PrinterAlertMapper.Alert otherErr = PrinterAlertMapper.mapSingle("other-error");
+        assertNotNull(otherErr);
+        assertEquals("Printer Paused / Error", otherErr.title);
+        assertTrue(otherErr.blocking);
+
         // Blocking must win over warning in mostSevere()
         PrinterAlertMapper.Alert top = PrinterAlertMapper.mostSevere(
                 Arrays.asList("marker-supply-low-warning", "media-jam", "marker-waste-almost-full"));
