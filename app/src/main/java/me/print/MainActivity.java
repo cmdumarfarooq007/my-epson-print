@@ -1,27 +1,37 @@
 package me.print;
 
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Typeface;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.ArrayAdapter;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.appcompat.app.AlertDialog;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import me.print.model.PrinterInfo;
@@ -29,21 +39,26 @@ import me.print.net.IppClient;
 import me.print.net.LocalPrefs;
 import me.print.net.PrinterDiscovery;
 import me.print.net.PrinterWifiHelper;
+import me.print.ui.DynamicPrinterCardsHelper;
+import me.print.ui.PrinterPickerDialog;
 
 public class MainActivity extends AppCompatActivity {
     private TextView txtWifiModeBadge;
-    private MaterialCardView cardPrinterSlot1, cardPrinterSlot2;
-    private View headerSlot1, headerSlot2;
-    private TextView txtSlot1Name, txtSlot1Status, txtSlot1Footer;
-    private TextView txtSlot2Name, txtSlot2Status, txtSlot2Footer;
-    private LinearLayout layoutSlot1Ink, layoutSlot2Ink;
+    private LinearLayout layoutDynamicPrinterArea;
     private View cardRecentPrints;
     private LinearLayout layoutRecentRows;
 
     private PrinterInfo currentPrinter;
-    private PrinterInfo slot1Printer, slot2Printer;
+    private final List<PrinterInfo> livePrinters = new ArrayList<>();
+    private final Map<String, PrinterInfo.PrinterStatus> liveStatusMap = new HashMap<>();
+    private boolean searching = false;
+
     private PrinterDiscovery discovery;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback wifiCallback;
+    private BroadcastReceiver scanReceiver;
+
+    private final ExecutorService executor = Executors.newFixedThreadPool(4);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final ActivityResultLauncher<String[]> photoPicker =
@@ -59,7 +74,9 @@ public class MainActivity extends AppCompatActivity {
     private final ActivityResultLauncher<String> locationPermissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
                 if (!granted) {
-                    Toast.makeText(this, "Location permission helps detect which Wi-Fi Direct printer is powered on.", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "Location permission helps detect nearby Wi-Fi Direct printers.", Toast.LENGTH_LONG).show();
+                } else {
+                    refreshLiveDiscovery();
                 }
             });
 
@@ -76,54 +93,15 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         txtWifiModeBadge = findViewById(R.id.txtWifiModeBadge);
-        cardPrinterSlot1 = findViewById(R.id.cardPrinterSlot1);
-        cardPrinterSlot2 = findViewById(R.id.cardPrinterSlot2);
-        headerSlot1 = findViewById(R.id.headerSlot1);
-        headerSlot2 = findViewById(R.id.headerSlot2);
-        txtSlot1Name = findViewById(R.id.txtSlot1Name);
-        txtSlot1Status = findViewById(R.id.txtSlot1Status);
-        txtSlot1Footer = findViewById(R.id.txtSlot1Footer);
-        txtSlot2Name = findViewById(R.id.txtSlot2Name);
-        txtSlot2Status = findViewById(R.id.txtSlot2Status);
-        txtSlot2Footer = findViewById(R.id.txtSlot2Footer);
-        layoutSlot1Ink = findViewById(R.id.layoutSlot1Ink);
-        layoutSlot2Ink = findViewById(R.id.layoutSlot2Ink);
+        layoutDynamicPrinterArea = findViewById(R.id.layoutDynamicPrinterArea);
         cardRecentPrints = findViewById(R.id.cardRecentPrints);
         layoutRecentRows = findViewById(R.id.layoutRecentRows);
 
-        renderRecentPrintsCard();
-
         discovery = new PrinterDiscovery(this);
+        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         currentPrinter = LocalPrefs.loadPrinter(this);
-        renderPrinterHeader();
 
         txtWifiModeBadge.setOnClickListener(v -> showDiscoveryDialog());
-
-        cardPrinterSlot1.setOnClickListener(v -> {
-            if (slot1Printer == null || (currentPrinter != null
-                    && slot1Printer.getUniqueKey().equals(currentPrinter.getUniqueKey()))) {
-                showDiscoveryDialog();
-            } else {
-                selectAndConnectPrinter(slot1Printer);
-            }
-        });
-        cardPrinterSlot1.setOnLongClickListener(v -> {
-            showDiscoveryDialog();
-            return true;
-        });
-
-        cardPrinterSlot2.setOnClickListener(v -> {
-            if (slot2Printer == null || (currentPrinter != null
-                    && slot2Printer.getUniqueKey().equals(currentPrinter.getUniqueKey()))) {
-                showDiscoveryDialog();
-            } else {
-                selectAndConnectPrinter(slot2Printer);
-            }
-        });
-        cardPrinterSlot2.setOnLongClickListener(v -> {
-            showDiscoveryDialog();
-            return true;
-        });
 
         findViewById(R.id.cardPrintPhoto).setOnClickListener(v ->
                 photoPicker.launch(new String[]{"image/*"}));
@@ -150,9 +128,8 @@ public class MainActivity extends AppCompatActivity {
             startActivity(i);
         });
 
-        if (currentPrinter != null) {
-            refreshMiniInkStatus();
-        }
+        renderRecentPrintsCard();
+        renderPrinterHeader();
         requestLocationIfNeededForWifiDirect();
     }
 
@@ -160,8 +137,273 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         currentPrinter = LocalPrefs.loadPrinter(this);
-        renderPrinterHeader();
         renderRecentPrintsCard();
+        registerNetworkWatchers();
+        refreshLiveDiscovery();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        unregisterNetworkWatchers();
+        if (discovery != null) discovery.stop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        unregisterNetworkWatchers();
+        if (discovery != null) discovery.stop();
+        executor.shutdownNow();
+    }
+
+    private void registerNetworkWatchers() {
+        if (scanReceiver == null) {
+            scanReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (WifiManager.SCAN_RESULTS_AVAILABLE_ACTION.equals(intent.getAction())) {
+                        updateWifiBadge();
+                        if (PrinterWifiHelper.isWifiConnected(MainActivity.this)
+                                && !PrinterWifiHelper.isOnRouterWifi(MainActivity.this)) {
+                            mergeDirectSsids();
+                        }
+                    }
+                }
+            };
+            try {
+                registerReceiver(scanReceiver, new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION));
+            } catch (Exception ignored) {}
+        }
+
+        if (connectivityManager != null && wifiCallback == null) {
+            wifiCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(@NonNull Network network) {
+                    mainHandler.post(() -> {
+                        if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
+                    });
+                }
+
+                @Override
+                public void onLost(@NonNull Network network) {
+                    mainHandler.post(() -> {
+                        if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
+                    });
+                }
+            };
+            try {
+                NetworkRequest req = new NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .build();
+                connectivityManager.registerNetworkCallback(req, wifiCallback);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void unregisterNetworkWatchers() {
+        if (scanReceiver != null) {
+            try { unregisterReceiver(scanReceiver); } catch (Exception ignored) {}
+            scanReceiver = null;
+        }
+        if (connectivityManager != null && wifiCallback != null) {
+            try { connectivityManager.unregisterNetworkCallback(wifiCallback); } catch (Exception ignored) {}
+            wifiCallback = null;
+        }
+    }
+
+    private void updateWifiBadge() {
+        if (txtWifiModeBadge == null) return;
+        if (!PrinterWifiHelper.isWifiConnected(this)) {
+            txtWifiModeBadge.setText("Wi-Fi Off");
+        } else if (PrinterWifiHelper.isOnRouterWifi(this)) {
+            txtWifiModeBadge.setText("Router");
+        } else {
+            txtWifiModeBadge.setText("Wi-Fi Direct");
+        }
+    }
+
+    private void refreshLiveDiscovery() {
+        updateWifiBadge();
+        if (discovery != null) discovery.stop();
+        livePrinters.clear();
+        liveStatusMap.clear();
+
+        if (!PrinterWifiHelper.isWifiConnected(this)) {
+            searching = false;
+            renderPrinterHeader();
+            return;
+        }
+
+        searching = true;
+        boolean onRouter = PrinterWifiHelper.isOnRouterWifi(this);
+        if (!onRouter) {
+            mergeDirectSsids();
+            PrinterWifiHelper.startWifiScan(this);
+        }
+        renderPrinterHeader();
+
+        if (discovery != null) {
+            discovery.start(5000, new PrinterDiscovery.Callback() {
+                @Override
+                public void onUpdate(List<PrinterInfo> printers) {
+                    if (isFinishing() || isDestroyed()) return;
+                    mergeMdnsPrinters(printers, onRouter);
+                }
+
+                @Override
+                public void onFinished(List<PrinterInfo> printers) {
+                    if (isFinishing() || isDestroyed()) return;
+                    searching = false;
+                    renderPrinterHeader();
+                }
+            });
+        }
+    }
+
+    private void mergeDirectSsids() {
+        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
+        boolean showAll = LocalPrefs.isShowAllNearbyPrinters(this);
+        List<String> ssids = PrinterWifiHelper.getVisibleEpsonDirectSsids(this, false);
+        boolean changed = false;
+
+        for (String ssid : ssids) {
+            String model = PrinterWifiHelper.extractModelFromDirectSsid(ssid);
+            PrinterInfo meta = null;
+            for (PrinterInfo s : saved) {
+                if (s.wifiSsid != null && s.wifiSsid.equalsIgnoreCase(ssid)) {
+                    meta = s;
+                    break;
+                }
+            }
+            if (!showAll && !PrinterPickerDialog.isMyPrinter(saved, "192.168.223.1", ssid, model)) {
+                continue;
+            }
+            boolean exists = false;
+            for (PrinterInfo ex : livePrinters) {
+                if (ex.wifiSsid != null && ex.wifiSsid.equalsIgnoreCase(ssid)) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (exists) continue;
+            PrinterInfo dp = meta != null ? meta : new PrinterInfo(model, "192.168.223.1");
+            if (meta == null) {
+                dp.wifiSsid = ssid;
+                dp.supportsPrint = true;
+                dp.supportsScan = true;
+            }
+            livePrinters.add(dp);
+            changed = true;
+            probePrinterStatus(dp);
+        }
+        if (changed) {
+            ensureActiveIsLive();
+            renderPrinterHeader();
+        }
+    }
+
+    private void mergeMdnsPrinters(List<PrinterInfo> found, boolean onRouter) {
+        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
+        boolean showAll = LocalPrefs.isShowAllNearbyPrinters(this);
+        boolean changed = false;
+
+        for (PrinterInfo np : found) {
+            for (PrinterInfo s : saved) {
+                if (s.host != null && s.host.equalsIgnoreCase(np.host)
+                        && (s.wifiSsid == null || s.wifiSsid.isEmpty())) {
+                    np.isSaved = true;
+                    if (s.name != null && !s.name.isEmpty()) np.name = s.name;
+                    np.wifiSsid = s.wifiSsid;
+                    np.wifiPassword = s.wifiPassword;
+                    break;
+                }
+            }
+            if (!showAll && !PrinterPickerDialog.isMyPrinter(saved, np.host, np.wifiSsid, np.getDisplayModel())) {
+                continue;
+            }
+            boolean merged = false;
+            for (int i = 0; i < livePrinters.size(); i++) {
+                PrinterInfo ex = livePrinters.get(i);
+                if (ex.getUniqueKey().equals(np.getUniqueKey())
+                        || (!onRouter && "192.168.223.1".equals(np.host)
+                        && ex.normalizedModelKey().equals(np.normalizedModelKey()))) {
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged) {
+                livePrinters.add(np);
+                changed = true;
+                probePrinterStatus(np);
+            }
+        }
+        if (changed) {
+            ensureActiveIsLive();
+            renderPrinterHeader();
+        }
+    }
+
+    private void ensureActiveIsLive() {
+        if (livePrinters.isEmpty()) return;
+        if (currentPrinter != null) {
+            for (PrinterInfo p : livePrinters) {
+                if (p.getUniqueKey().equals(currentPrinter.getUniqueKey())) return;
+            }
+        }
+        if (livePrinters.size() == 1) {
+            currentPrinter = livePrinters.get(0);
+            LocalPrefs.savePrinter(this, currentPrinter);
+        }
+    }
+
+    private void probePrinterStatus(PrinterInfo target) {
+        if (target == null || executor.isShutdown()) return;
+        final String key = target.getUniqueKey();
+        try {
+            executor.execute(() -> {
+                PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(target);
+                if (st.ok) {
+                    LocalPrefs.updatePrinterMetadata(this, target);
+                    LocalPrefs.saveCapabilities(this, key, st.capabilities);
+                }
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    liveStatusMap.put(key, st);
+                    renderPrinterHeader();
+                });
+            });
+        } catch (Exception ignored) {}
+    }
+
+    private void renderPrinterHeader() {
+        updateWifiBadge();
+        boolean wifiOn = PrinterWifiHelper.isWifiConnected(this);
+        DynamicPrinterCardsHelper.render(
+                this,
+                layoutDynamicPrinterArea,
+                livePrinters,
+                currentPrinter,
+                liveStatusMap,
+                wifiOn,
+                searching,
+                new DynamicPrinterCardsHelper.Callbacks() {
+                    @Override
+                    public void onSwitchPrinter(PrinterInfo printer) {
+                        selectAndConnectPrinter(printer);
+                    }
+
+                    @Override
+                    public void onOpenPicker() {
+                        showDiscoveryDialog();
+                    }
+
+                    @Override
+                    public void onTapActive(PrinterInfo printer) {
+                        probePrinterStatus(printer);
+                    }
+                });
     }
 
     private void renderRecentPrintsCard() {
@@ -173,12 +415,12 @@ public class MainActivity extends AppCompatActivity {
         }
         layoutRecentRows.removeAllViews();
         float d = getResources().getDisplayMetrics().density;
-        int showCount = Math.min(2, history.size());
+        int showCount = Math.min(3, history.size());
         for (int i = 0; i < showCount; i++) {
             final LocalPrefs.PrintHistoryItem h = history.get(i);
             if (i > 0) {
                 View div = new View(this);
-                div.setBackgroundColor(Color.parseColor("#E8EDF3"));
+                div.setBackgroundColor(Color.parseColor("#E5E9F0"));
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, (int) Math.max(1f, d));
                 dlp.leftMargin = (int) (16 * d);
@@ -189,37 +431,35 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding((int) (16 * d), (int) (10 * d), (int) (16 * d), (int) (10 * d));
+            row.setPadding((int) (16 * d), (int) (11 * d), (int) (16 * d), (int) (11 * d));
 
-            TextView badge = new TextView(this);
-            badge.setText(h.isPdf ? "PDF" : "IMG");
-            badge.setTextSize(10f);
-            badge.setTypeface(null, android.graphics.Typeface.BOLD);
-            badge.setTextColor(Color.parseColor(h.isPdf ? "#B42318" : "#002B80"));
-            badge.setBackgroundColor(Color.parseColor(h.isPdf ? "#FEE4E2" : "#DCE9FE"));
-            badge.setPadding((int) (6 * d), (int) (4 * d), (int) (6 * d), (int) (4 * d));
-            row.addView(badge);
+            ImageView docIcon = new ImageView(this);
+            docIcon.setImageResource(R.drawable.ic_outline_doc);
+            docIcon.setColorFilter(Color.parseColor("#6B7280"));
+            row.addView(docIcon, new LinearLayout.LayoutParams((int) (18 * d), (int) (18 * d)));
 
-            TextView name = new TextView(this);
-            String extra = h.copies > 1 ? (" · " + h.copies + "x") : "";
-            name.setText(h.title + extra);
-            name.setTextColor(Color.parseColor("#111827"));
-            name.setTextSize(13.5f);
-            name.setSingleLine(true);
-            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+            TextView label = new TextView(this);
+            String shortModel = (h.printerName == null || h.printerName.trim().isEmpty())
+                    ? ""
+                    : (" · " + h.printerName.replace("EPSON ", "").replace("Epson ", "").replace(" Series", "").trim());
+            label.setText(h.title + shortModel);
+            label.setTextColor(Color.parseColor("#111827"));
+            label.setTextSize(13.5f);
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            nlp.leftMargin = (int) (10 * d);
-            nlp.rightMargin = (int) (10 * d);
-            row.addView(name, nlp);
+            llp.leftMargin = (int) (10 * d);
+            llp.rightMargin = (int) (10 * d);
+            row.addView(label, llp);
 
             TextView reprintBtn = new TextView(this);
-            reprintBtn.setText("Reprint");
+            reprintBtn.setText("Reprint ›");
             reprintBtn.setTextColor(Color.parseColor("#002B80"));
-            reprintBtn.setTextSize(12f);
-            reprintBtn.setTypeface(null, android.graphics.Typeface.BOLD);
-            reprintBtn.setBackgroundResource(R.drawable.bg_reprint_btn);
-            reprintBtn.setPadding((int) (14 * d), (int) (6 * d), (int) (14 * d), (int) (6 * d));
+            reprintBtn.setTextSize(13f);
+            reprintBtn.setTypeface(null, Typeface.BOLD);
+            reprintBtn.setClickable(true);
+            reprintBtn.setFocusable(true);
             reprintBtn.setOnClickListener(v -> {
                 try {
                     openPrintScreen(Uri.parse(h.uri), h.isPdf);
@@ -247,24 +487,16 @@ public class MainActivity extends AppCompatActivity {
         me.print.ui.BoxPickerDialog.show(this, "Recent Prints", labels, -1, idx -> {
             LocalPrefs.PrintHistoryItem chosen = history.get(idx);
             try {
-                Uri uri = Uri.parse(chosen.uri);
-                openPrintScreen(uri, chosen.isPdf);
+                openPrintScreen(Uri.parse(chosen.uri), chosen.isPdf);
             } catch (Exception e) {
                 Toast.makeText(this, "Could not reopen file", Toast.LENGTH_SHORT).show();
             }
         });
     }
 
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        discovery.stop();
-        executor.shutdownNow();
-    }
-
     private boolean ensurePrinterSelected() {
         if (currentPrinter == null) {
-            Toast.makeText(this, "Please select or add a printer first", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Please select a printer first", Toast.LENGTH_SHORT).show();
             showDiscoveryDialog();
             return false;
         }
@@ -283,178 +515,17 @@ public class MainActivity extends AppCompatActivity {
         startActivity(i);
     }
 
-    private String shortModel(PrinterInfo p, String fallback) {
-        if (p == null) return fallback;
-        String m = p.getDisplayModel().replace("EPSON ", "").replace(" Series", "").trim();
-        return m.isEmpty() ? fallback : m;
-    }
-
-    private void renderPrinterHeader() {
-        if (txtWifiModeBadge != null) {
-            boolean onRouter = PrinterWifiHelper.isOnRouterWifi(this);
-            txtWifiModeBadge.setText(onRouter ? "Router Wi-Fi" : "Wi-Fi Direct");
-        }
-        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
-        List<PrinterInfo> deduped = PrinterInfo.deduplicatePreferRouter(saved);
-
-        slot1Printer = currentPrinter;
-        slot2Printer = null;
-        for (PrinterInfo p : deduped) {
-            if (slot1Printer == null) {
-                slot1Printer = p;
-            } else if (!p.getUniqueKey().equals(slot1Printer.getUniqueKey())
-                    && !p.normalizedModelKey().equals(slot1Printer.normalizedModelKey())) {
-                slot2Printer = p;
-                break;
-            }
-        }
-
-        float d = getResources().getDisplayMetrics().density;
-        boolean hasActive = currentPrinter != null;
-
-        // Slot 1 styling (highlighted active card)
-        txtSlot1Name.setText(shortModel(slot1Printer, "Select Printer"));
-        txtSlot1Status.setText(hasActive ? "● Active" : "● Tap to add");
-        txtSlot1Status.setTextColor(Color.parseColor(hasActive ? "#15803D" : "#5F6B7A"));
-        cardPrinterSlot1.setStrokeColor(Color.parseColor(hasActive ? "#002B80" : "#D0D7DE"));
-        cardPrinterSlot1.setStrokeWidth((int) ((hasActive ? 2f : 1f) * d));
-        headerSlot1.setBackgroundColor(Color.parseColor(hasActive ? "#E8F0FE" : "#FFFFFF"));
-        if (layoutSlot1Ink.getChildCount() == 0 && txtSlot1Footer != null) {
-            txtSlot1Footer.setText(hasActive ? "Tap to manage" : "Tap to pick");
-        }
-
-        // Slot 2 styling (quick-switch second printer card)
-        if (slot2Printer != null) {
-            txtSlot2Name.setText(shortModel(slot2Printer, "Printer 2"));
-            txtSlot2Status.setText("● Nearby");
-            txtSlot2Status.setTextColor(Color.parseColor("#2563EB"));
-            txtSlot2Footer.setText("Tap to switch");
-        } else {
-            String otherLabel = (slot1Printer != null && slot1Printer.normalizedModelKey().contains("6460"))
-                    ? "L6390" : "L6460";
-            txtSlot2Name.setText(otherLabel);
-            txtSlot2Status.setText("● Not added");
-            txtSlot2Status.setTextColor(Color.parseColor("#64748B"));
-            txtSlot2Footer.setText("Tap to connect");
-        }
-        cardPrinterSlot2.setStrokeColor(Color.parseColor("#D0D7DE"));
-        cardPrinterSlot2.setStrokeWidth((int) (1f * d));
-        headerSlot2.setBackgroundColor(Color.WHITE);
-    }
-
-    private void refreshMiniInkStatus() {
-        final PrinterInfo p = currentPrinter;
-        if (p == null) return;
-        executor.execute(() -> {
-            PrinterInfo.PrinterStatus st = IppClient.getPrinterStatus(p);
-            if (st.ok) {
-                LocalPrefs.updatePrinterMetadata(this, p);
-            }
-            mainHandler.post(() -> {
-                if (isFinishing()) return;
-                if (!st.ok) {
-                    txtSlot1Status.setText("● Offline");
-                    txtSlot1Status.setTextColor(Color.parseColor("#B42318"));
-                    return;
-                }
-                if (st.stateCode == 3) {
-                    txtSlot1Status.setText("● Ready");
-                    txtSlot1Status.setTextColor(Color.parseColor("#15803D"));
-                } else if (st.stateCode == 4) {
-                    txtSlot1Status.setText("● Busy");
-                    txtSlot1Status.setTextColor(Color.parseColor("#002B80"));
-                } else if (st.stateCode == 5) {
-                    txtSlot1Status.setText("● Check");
-                    txtSlot1Status.setTextColor(Color.parseColor("#B42318"));
-                } else {
-                    txtSlot1Status.setText("● Ready");
-                    txtSlot1Status.setTextColor(Color.parseColor("#15803D"));
-                }
-
-                List<PrinterInfo.InkLevel> tanks = new ArrayList<>();
-                for (PrinterInfo.InkLevel ink : st.inkLevels) {
-                    if (!ink.isWaste) tanks.add(ink);
-                }
-                if (tanks.isEmpty()) return;
-
-                float d = getResources().getDisplayMetrics().density;
-                layoutSlot1Ink.removeAllViews();
-                for (PrinterInfo.InkLevel ink : tanks) {
-                    LinearLayout col = new LinearLayout(this);
-                    col.setOrientation(LinearLayout.VERTICAL);
-                    col.setGravity(Gravity.CENTER);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                    lp.leftMargin = (int) (2 * d);
-                    lp.rightMargin = (int) (2 * d);
-                    col.setLayoutParams(lp);
-
-                    TextView label = new TextView(this);
-                    label.setText(shortenInkName(ink.name));
-                    label.setTextSize(9.5f);
-                    label.setTypeface(null, android.graphics.Typeface.BOLD);
-                    label.setTextColor(Color.parseColor("#334155"));
-                    col.addView(label);
-
-                    android.widget.FrameLayout track = new android.widget.FrameLayout(this);
-                    GradientDrawable tbg = new GradientDrawable();
-                    tbg.setColor(Color.parseColor("#E2E8F0"));
-                    tbg.setCornerRadius(3f * d);
-                    track.setBackground(tbg);
-                    LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT, (int) (5 * d));
-                    trLp.topMargin = (int) (3 * d);
-                    col.addView(track, trLp);
-
-                    int pct = ink.level == -3 ? 100 : Math.max(0, Math.min(100, ink.level));
-                    if (pct > 0) {
-                        LinearLayout wrap = new LinearLayout(this);
-                        wrap.setWeightSum(100f);
-                        View fill = new View(this);
-                        GradientDrawable fbg = new GradientDrawable();
-                        try {
-                            fbg.setColor(Color.parseColor(ink.colorHex));
-                        } catch (Exception e) {
-                            fbg.setColor(Color.DKGRAY);
-                        }
-                        fbg.setCornerRadius(3f * d);
-                        fill.setBackground(fbg);
-                        wrap.addView(fill, new LinearLayout.LayoutParams(
-                                0, LinearLayout.LayoutParams.MATCH_PARENT, pct));
-                        track.addView(wrap, new android.widget.FrameLayout.LayoutParams(
-                                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
-                    }
-                    layoutSlot1Ink.addView(col);
-                }
-            });
-        });
-    }
-
-    private String shortenInkName(String name) {
-        if (name == null) return "Ink";
-        String l = name.toLowerCase();
-        if (l.contains("black")) return "BK";
-        if (l.contains("cyan")) return "C";
-        if (l.contains("magenta")) return "M";
-        if (l.contains("yellow")) return "Y";
-        return name.length() > 4 ? name.substring(0, 4) : name;
-    }
-
     private void selectAndConnectPrinter(PrinterInfo target) {
         currentPrinter = target;
         LocalPrefs.savePrinter(this, target);
         renderPrinterHeader();
 
         if (target.wifiSsid != null && !target.wifiSsid.trim().isEmpty()) {
-            txtSlot1Status.setText("● Connecting...");
-            txtSlot1Status.setTextColor(Color.parseColor("#002B80"));
             PrinterWifiHelper.connect(this, target.wifiSsid, target.wifiPassword, new PrinterWifiHelper.Callback() {
                 @Override
                 public void onConnected() {
                     if (isFinishing()) return;
-                    renderPrinterHeader();
-                    refreshMiniInkStatus();
+                    probePrinterStatus(target);
                     Toast.makeText(MainActivity.this,
                             "Connected to " + target.getDisplayModel(), Toast.LENGTH_SHORT).show();
                 }
@@ -462,29 +533,34 @@ public class MainActivity extends AppCompatActivity {
                 @Override
                 public void onUnavailable(String reason) {
                     if (isFinishing()) return;
-                    renderPrinterHeader();
-                    Toast.makeText(MainActivity.this,
-                            reason + " (trying current Wi-Fi...)", Toast.LENGTH_LONG).show();
-                    refreshMiniInkStatus();
+                    Toast.makeText(MainActivity.this, reason, Toast.LENGTH_LONG).show();
+                    probePrinterStatus(target);
                 }
             });
         } else {
             PrinterWifiHelper.release(this);
-            refreshMiniInkStatus();
+            probePrinterStatus(target);
             Toast.makeText(this, "Switched to " + target.getDisplayModel(), Toast.LENGTH_SHORT).show();
         }
     }
 
     private void showDiscoveryDialog() {
-        me.print.ui.PrinterPickerDialog.show(this, currentPrinter, "Printers", true,
-                new me.print.ui.PrinterPickerDialog.Callbacks() {
+        PrinterPickerDialog.show(this, currentPrinter, "Printers", true,
+                new PrinterPickerDialog.Callbacks() {
                     @Override
                     public void onPick(PrinterInfo picked) {
-                        // If newly discovered DIRECT-*-EPSON* with no saved password, let user enter it once
                         if (!picked.isSaved && picked.wifiSsid != null && !picked.wifiSsid.isEmpty()
                                 && (picked.wifiPassword == null || picked.wifiPassword.isEmpty())) {
                             showManualIpDialog(picked);
                         } else {
+                            boolean exists = false;
+                            for (PrinterInfo ex : livePrinters) {
+                                if (ex.getUniqueKey().equals(picked.getUniqueKey())) {
+                                    exists = true;
+                                    break;
+                                }
+                            }
+                            if (!exists) livePrinters.add(picked);
                             selectAndConnectPrinter(picked);
                         }
                     }
@@ -503,18 +579,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void showManageSavedDialog() {
         List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
-        if (saved.isEmpty()) {
-            Toast.makeText(this, "No saved printers yet", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        boolean showingAll = LocalPrefs.isShowAllNearbyPrinters(this);
+        String toggleLabel = showingAll ? "My Printers Only" : "Show All Nearby";
         String[] items = new String[saved.size()];
         for (int i = 0; i < saved.size(); i++) {
             PrinterInfo p = saved.get(i);
             String wifi = (p.wifiSsid != null && !p.wifiSsid.isEmpty()) ? (" · " + p.wifiSsid) : "";
             items[i] = p.getDisplayModel() + " (" + p.host + wifi + ")";
         }
-        boolean showingAll = LocalPrefs.isShowAllNearbyPrinters(this);
-        String toggleLabel = showingAll ? "My Printers Only" : "Show All Nearby";
         new MaterialAlertDialogBuilder(this)
                 .setTitle("Manage Saved Printers")
                 .setItems(items, (d, which) -> {
@@ -530,8 +602,7 @@ public class MainActivity extends AppCompatActivity {
                                 } else {
                                     LocalPrefs.deletePrinter(this, p.getUniqueKey());
                                     currentPrinter = LocalPrefs.loadPrinter(this);
-                                    renderPrinterHeader();
-                                    refreshMiniInkStatus();
+                                    refreshLiveDiscovery();
                                     Toast.makeText(this, "Removed " + p.getDisplayModel(), Toast.LENGTH_SHORT).show();
                                 }
                             }).show();
@@ -542,13 +613,10 @@ public class MainActivity extends AppCompatActivity {
                     Toast.makeText(this, next
                             ? "Showing all nearby printers"
                             : "Showing My Printers only", Toast.LENGTH_SHORT).show();
+                    refreshLiveDiscovery();
                 })
                 .setNegativeButton("Close", null)
                 .show();
-    }
-
-    private void showManualIpDialog() {
-        showManualIpDialog(null);
     }
 
     private void showManualIpDialog(PrinterInfo editing) {
@@ -563,12 +631,12 @@ public class MainActivity extends AppCompatActivity {
         box.addView(edtIp);
 
         EditText edtName = new EditText(this);
-        edtName.setHint("Model Name (e.g. EPSON L6390 or L6460)");
+        edtName.setHint("Model Name");
         if (editing != null) edtName.setText(editing.name);
         box.addView(edtName);
 
         EditText edtSsid = new EditText(this);
-        edtSsid.setHint("Wi-Fi Direct SSID (optional, for auto-connect)");
+        edtSsid.setHint("Wi-Fi Direct SSID (optional)");
         if (editing != null && editing.wifiSsid != null) edtSsid.setText(editing.wifiSsid);
         box.addView(edtSsid);
 
@@ -590,7 +658,7 @@ public class MainActivity extends AppCompatActivity {
                         Toast.makeText(this, "IP address is required", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    if (name.isEmpty()) name = "Epson EcoTank (" + ip + ")";
+                    if (name.isEmpty()) name = "Printer (" + ip + ")";
                     PrinterInfo info = editing != null ? editing : new PrinterInfo(name, ip);
                     info.name = name;
                     info.host = ip;
@@ -598,6 +666,14 @@ public class MainActivity extends AppCompatActivity {
                     info.wifiPassword = pass;
                     info.supportsScan = true;
                     info.supportsPrint = true;
+                    boolean exists = false;
+                    for (PrinterInfo ex : livePrinters) {
+                        if (ex.getUniqueKey().equals(info.getUniqueKey())) {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (!exists) livePrinters.add(info);
                     selectAndConnectPrinter(info);
                     if (!pass.isEmpty() && me.print.net.KeystoreCrypto.didLastEncryptFail()) {
                         Toast.makeText(this, "Warning: Android Keystore failed — Wi-Fi password was not saved.", Toast.LENGTH_LONG).show();

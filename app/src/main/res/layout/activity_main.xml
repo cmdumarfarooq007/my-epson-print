@@ -4,12 +4,12 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#F4F6FA">
+    android:background="#F3F5F9">
 
     <!-- Clean White Top Bar with MyPrint + Wi-Fi Mode Pill -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="60dp"
+        android:layout_height="58dp"
         android:background="#FFFFFF"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -34,7 +34,7 @@
             android:paddingEnd="12dp"
             android:paddingTop="5dp"
             android:paddingBottom="5dp"
-            android:text="Wi-Fi Direct"
+            android:text="Wi-Fi Off"
             android:textColor="#002B80"
             android:textSize="12sp"
             android:textStyle="bold"
@@ -61,224 +61,31 @@
             android:paddingStart="14dp"
             android:paddingEnd="14dp">
 
-            <!-- Dual-Printer Side-by-Side Hero Row -->
+            <!-- 100% Dynamic Top Printer Area (0 / 1 / 2+ live printers) -->
+            <LinearLayout
+                android:id="@+id/layoutDynamicPrinterArea"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <!-- Centered 2x2 Action Grid (clean navy outline icons, NO pastel boxes, NO heading) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal">
-
-                <!-- Printer Slot 1 (e.g. L6460) -->
-                <com.google.android.material.card.MaterialCardView
-                    android:id="@+id/cardPrinterSlot1"
-                    android:layout_width="0dp"
-                    android:layout_height="128dp"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="6dp"
-                    app:cardCornerRadius="12dp"
-                    app:cardElevation="1dp"
-                    app:cardBackgroundColor="#FFFFFF"
-                    app:strokeWidth="2dp"
-                    app:strokeColor="#002B80"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:orientation="vertical">
-
-                        <LinearLayout
-                            android:id="@+id/headerSlot1"
-                            android:layout_width="match_parent"
-                            android:layout_height="0dp"
-                            android:layout_weight="1.15"
-                            android:background="#E8F0FE"
-                            android:orientation="horizontal"
-                            android:gravity="center_vertical"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="10dp">
-
-                            <ImageView
-                                android:layout_width="28dp"
-                                android:layout_height="28dp"
-                                android:src="@drawable/ic_printer"
-                                android:tint="#002B80"
-                                android:contentDescription="Printer 1" />
-
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical"
-                                android:layout_marginStart="8dp">
-
-                                <TextView
-                                    android:id="@+id/txtSlot1Name"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="L6460"
-                                    android:textColor="#111827"
-                                    android:textSize="16sp"
-                                    android:textStyle="bold"
-                                    android:singleLine="true" />
-
-                                <TextView
-                                    android:id="@+id/txtSlot1Status"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="● Tap to select"
-                                    android:textColor="#5F6B7A"
-                                    android:textSize="11.5sp"
-                                    android:singleLine="true" />
-                            </LinearLayout>
-                        </LinearLayout>
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:background="#E2E7EF" />
-
-                        <LinearLayout
-                            android:id="@+id/layoutSlot1Ink"
-                            android:layout_width="match_parent"
-                            android:layout_height="0dp"
-                            android:layout_weight="0.85"
-                            android:orientation="horizontal"
-                            android:gravity="center"
-                            android:paddingStart="8dp"
-                            android:paddingEnd="8dp">
-
-                            <TextView
-                                android:id="@+id/txtSlot1Footer"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Tap to manage"
-                                android:textColor="#5F6B7A"
-                                android:textSize="11.5sp" />
-                        </LinearLayout>
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <!-- Printer Slot 2 (e.g. L6390) -->
-                <com.google.android.material.card.MaterialCardView
-                    android:id="@+id/cardPrinterSlot2"
-                    android:layout_width="0dp"
-                    android:layout_height="128dp"
-                    android:layout_weight="1"
-                    android:layout_marginStart="6dp"
-                    app:cardCornerRadius="12dp"
-                    app:cardElevation="1dp"
-                    app:cardBackgroundColor="#FFFFFF"
-                    app:strokeWidth="1dp"
-                    app:strokeColor="#D0D7DE"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:orientation="vertical">
-
-                        <LinearLayout
-                            android:id="@+id/headerSlot2"
-                            android:layout_width="match_parent"
-                            android:layout_height="0dp"
-                            android:layout_weight="1.15"
-                            android:background="#FFFFFF"
-                            android:orientation="horizontal"
-                            android:gravity="center_vertical"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="10dp">
-
-                            <ImageView
-                                android:layout_width="28dp"
-                                android:layout_height="28dp"
-                                android:src="@drawable/ic_printer"
-                                android:tint="#64748B"
-                                android:contentDescription="Printer 2" />
-
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical"
-                                android:layout_marginStart="8dp">
-
-                                <TextView
-                                    android:id="@+id/txtSlot2Name"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="L6390"
-                                    android:textColor="#111827"
-                                    android:textSize="16sp"
-                                    android:textStyle="bold"
-                                    android:singleLine="true" />
-
-                                <TextView
-                                    android:id="@+id/txtSlot2Status"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="● Tap to switch"
-                                    android:textColor="#5F6B7A"
-                                    android:textSize="11.5sp"
-                                    android:singleLine="true" />
-                            </LinearLayout>
-                        </LinearLayout>
-
-                        <View
-                            android:layout_width="match_parent"
-                            android:layout_height="1dp"
-                            android:background="#E2E7EF" />
-
-                        <LinearLayout
-                            android:id="@+id/layoutSlot2Ink"
-                            android:layout_width="match_parent"
-                            android:layout_height="0dp"
-                            android:layout_weight="0.85"
-                            android:orientation="horizontal"
-                            android:gravity="center"
-                            android:paddingStart="8dp"
-                            android:paddingEnd="8dp">
-
-                            <TextView
-                                android:id="@+id/txtSlot2Footer"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Tap to switch"
-                                android:textColor="#5F6B7A"
-                                android:textSize="11.5sp" />
-                        </LinearLayout>
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-            </LinearLayout>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
-                android:layout_marginBottom="10dp"
-                android:text="Quick Actions"
-                android:textColor="#111827"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <!-- Row 1: Print Photo & Print PDF -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
                 android:orientation="horizontal">
 
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardPrintPhoto"
                     android:layout_width="0dp"
-                    android:layout_height="112dp"
+                    android:layout_height="128dp"
                     android:layout_weight="1"
                     android:layout_marginEnd="6dp"
-                    app:cardCornerRadius="12dp"
-                    app:cardElevation="1dp"
+                    app:cardCornerRadius="14dp"
+                    app:cardElevation="0.5dp"
                     app:cardBackgroundColor="#FFFFFF"
                     app:strokeWidth="1dp"
-                    app:strokeColor="#E2E7EF"
+                    app:strokeColor="#DCE2EC"
                     android:clickable="true"
                     android:focusable="true">
 
@@ -286,21 +93,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
                         android:orientation="vertical"
-                        android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="14dp">
+                        android:gravity="center"
+                        android:padding="14dp">
 
-                        <FrameLayout
-                            android:layout_width="42dp"
-                            android:layout_height="42dp"
-                            android:background="#DCE9FE">
-                            <ImageView
-                                android:layout_width="24dp"
-                                android:layout_height="24dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/ic_photo"
-                                android:contentDescription="Print Photo" />
-                        </FrameLayout>
+                        <ImageView
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:src="@drawable/ic_outline_photo"
+                            android:contentDescription="Print Photo" />
 
                         <TextView
                             android:layout_width="wrap_content"
@@ -310,20 +110,28 @@
                             android:textColor="#111827"
                             android:textSize="15sp"
                             android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Images &amp; collage"
+                            android:textColor="#6B7280"
+                            android:textSize="12sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardPrintPdf"
                     android:layout_width="0dp"
-                    android:layout_height="112dp"
+                    android:layout_height="128dp"
                     android:layout_weight="1"
                     android:layout_marginStart="6dp"
-                    app:cardCornerRadius="12dp"
-                    app:cardElevation="1dp"
+                    app:cardCornerRadius="14dp"
+                    app:cardElevation="0.5dp"
                     app:cardBackgroundColor="#FFFFFF"
                     app:strokeWidth="1dp"
-                    app:strokeColor="#E2E7EF"
+                    app:strokeColor="#DCE2EC"
                     android:clickable="true"
                     android:focusable="true">
 
@@ -331,35 +139,35 @@
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
                         android:orientation="vertical"
-                        android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="14dp">
+                        android:gravity="center"
+                        android:padding="14dp">
 
-                        <FrameLayout
-                            android:layout_width="42dp"
-                            android:layout_height="42dp"
-                            android:background="#FEE4E2">
-                            <ImageView
-                                android:layout_width="24dp"
-                                android:layout_height="24dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/ic_pdf"
-                                android:contentDescription="Print PDF" />
-                        </FrameLayout>
+                        <ImageView
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:src="@drawable/ic_outline_doc"
+                            android:contentDescription="Print Document" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
-                            android:text="Print PDF"
+                            android:text="Print Document"
                             android:textColor="#111827"
                             android:textSize="15sp"
                             android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="PDF &amp; 2-sided"
+                            android:textColor="#6B7280"
+                            android:textSize="12sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
 
-            <!-- Row 2: Scan & Ink & Maintain -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -369,14 +177,14 @@
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardScan"
                     android:layout_width="0dp"
-                    android:layout_height="112dp"
+                    android:layout_height="128dp"
                     android:layout_weight="1"
                     android:layout_marginEnd="6dp"
-                    app:cardCornerRadius="12dp"
-                    app:cardElevation="1dp"
+                    app:cardCornerRadius="14dp"
+                    app:cardElevation="0.5dp"
                     app:cardBackgroundColor="#FFFFFF"
                     app:strokeWidth="1dp"
-                    app:strokeColor="#E2E7EF"
+                    app:strokeColor="#DCE2EC"
                     android:clickable="true"
                     android:focusable="true">
 
@@ -384,21 +192,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
                         android:orientation="vertical"
-                        android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="14dp">
+                        android:gravity="center"
+                        android:padding="14dp">
 
-                        <FrameLayout
-                            android:layout_width="42dp"
-                            android:layout_height="42dp"
-                            android:background="#DCF4F0">
-                            <ImageView
-                                android:layout_width="24dp"
-                                android:layout_height="24dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/ic_scan"
-                                android:contentDescription="Scan" />
-                        </FrameLayout>
+                        <ImageView
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:src="@drawable/ic_outline_scan"
+                            android:contentDescription="Scan" />
 
                         <TextView
                             android:layout_width="wrap_content"
@@ -408,20 +209,28 @@
                             android:textColor="#111827"
                             android:textSize="15sp"
                             android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Flatbed &amp; ADF"
+                            android:textColor="#6B7280"
+                            android:textSize="12sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardStatus"
                     android:layout_width="0dp"
-                    android:layout_height="112dp"
+                    android:layout_height="128dp"
                     android:layout_weight="1"
                     android:layout_marginStart="6dp"
-                    app:cardCornerRadius="12dp"
-                    app:cardElevation="1dp"
+                    app:cardCornerRadius="14dp"
+                    app:cardElevation="0.5dp"
                     app:cardBackgroundColor="#FFFFFF"
                     app:strokeWidth="1dp"
-                    app:strokeColor="#E2E7EF"
+                    app:strokeColor="#DCE2EC"
                     android:clickable="true"
                     android:focusable="true">
 
@@ -429,21 +238,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
                         android:orientation="vertical"
-                        android:gravity="center_vertical"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="14dp">
+                        android:gravity="center"
+                        android:padding="14dp">
 
-                        <FrameLayout
-                            android:layout_width="42dp"
-                            android:layout_height="42dp"
-                            android:background="#E6E4FA">
-                            <ImageView
-                                android:layout_width="24dp"
-                                android:layout_height="24dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/ic_ink"
-                                android:contentDescription="Ink and Maintain" />
-                        </FrameLayout>
+                        <ImageView
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:src="@drawable/ic_outline_maintain"
+                            android:contentDescription="Ink and Maintain" />
 
                         <TextView
                             android:layout_width="wrap_content"
@@ -453,36 +255,44 @@
                             android:textColor="#111827"
                             android:textSize="15sp"
                             android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Levels &amp; checks"
+                            android:textColor="#6B7280"
+                            android:textSize="12sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
 
-            <!-- Recent Prints Card with up to 2 Inline Reprint Rows -->
+            <!-- Recent Prints Card (up to 3 rows, hidden when empty) -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/cardRecentPrints"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
+                android:layout_marginTop="14dp"
                 android:visibility="gone"
-                app:cardCornerRadius="12dp"
-                app:cardElevation="1dp"
+                app:cardCornerRadius="14dp"
+                app:cardElevation="0.5dp"
                 app:cardBackgroundColor="#FFFFFF"
                 app:strokeWidth="1dp"
-                app:strokeColor="#E2E7EF">
+                app:strokeColor="#DCE2EC">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:paddingTop="14dp"
-                    android:paddingBottom="10dp">
+                    android:paddingBottom="8dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:paddingStart="16dp"
                         android:paddingEnd="16dp"
-                        android:paddingBottom="8dp"
+                        android:paddingBottom="6dp"
                         android:text="Recent Prints"
                         android:textColor="#111827"
                         android:textSize="15.5sp"

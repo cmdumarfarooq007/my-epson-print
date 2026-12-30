@@ -408,7 +408,7 @@ public final class PrinterPickerDialog {
      * Filters out neighbor/unknown printers by default:
      * matches saved wifiSsid, saved host, or falls back to L6460/L6390 when none are saved yet.
      */
-    private static boolean isMyPrinter(List<PrinterInfo> saved, String host, String ssid, String model) {
+    public static boolean isMyPrinter(List<PrinterInfo> saved, String host, String ssid, String model) {
         if (saved == null || saved.isEmpty()) {
             String m = model == null ? "" : model.toLowerCase();
             return m.contains("l6460") || m.contains("l6390");

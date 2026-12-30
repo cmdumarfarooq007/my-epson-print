@@ -3,7 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#F4F6FA">
+    android:background="#F3F5F9">
 
     <!-- Clean white top bar with Refresh + Enter IP + DONE -->
     <LinearLayout
@@ -85,24 +85,16 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- Inline live printer cards row (matching Home screen Option B) -->
-            <HorizontalScrollView
+            <!-- Dynamic live printer card(s) mirroring Home screen -->
+            <LinearLayout
+                android:id="@+id/layoutInlinePrinterCards"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:scrollbars="none"
-                android:fillViewport="true"
+                android:orientation="vertical"
                 android:paddingTop="12dp"
                 android:paddingBottom="12dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:clipToPadding="false">
-
-                <LinearLayout
-                    android:id="@+id/layoutInlinePrinterCards"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal" />
-            </HorizontalScrollView>
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp" />
 
             <View
                 android:layout_width="match_parent"
