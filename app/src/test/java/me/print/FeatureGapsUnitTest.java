@@ -1,0 +1,173 @@
+package me.print;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import me.print.model.PhotoItem;
+import me.print.model.PrinterAlertMapper;
+import me.print.model.PrinterCapabilities;
+import me.print.net.EsclClient;
+import me.print.print.OfficeConverter;
+import me.print.print.PrintProgressMath;
+import org.junit.Test;
+
+public class FeatureGapsUnitTest {
+
+    @Test
+    public void printerAlertMapper_mapsBlockingAndWarningReasons() {
+        assertNull(PrinterAlertMapper.mostSevere(Collections.singletonList("none")));
+
+        PrinterAlertMapper.Alert paperOut = PrinterAlertMapper.mapSingle("media-empty-error");
+        assertNotNull(paperOut);
+        assertEquals("Paper Out", paperOut.title);
+        assertTrue(paperOut.blocking);
+
+        PrinterAlertMapper.Alert jam = PrinterAlertMapper.mapSingle("media-jam-warning");
+        assertNotNull(jam);
+        assertEquals("Paper Jam", jam.title);
+        assertTrue(jam.blocking);
+
+        PrinterAlertMapper.Alert cover = PrinterAlertMapper.mapSingle("cover-open");
+        assertNotNull(cover);
+        assertEquals("Cover Open", cover.title);
+        assertTrue(cover.blocking);
+
+        PrinterAlertMapper.Alert mismatch = PrinterAlertMapper.mapSingle("media-size-mismatch");
+        assertNotNull(mismatch);
+        assertEquals("Paper Size Mismatch", mismatch.title);
+        assertTrue(mismatch.blocking);
+
+        PrinterAlertMapper.Alert inkLow = PrinterAlertMapper.mapSingle("marker-supply-low-warning");
+        assertNotNull(inkLow);
+        assertEquals("Ink Low", inkLow.title);
+        assertFalse(inkLow.blocking);
+
+        PrinterAlertMapper.Alert wasteAlmost = PrinterAlertMapper.mapSingle("marker-waste-almost-full-warning");
+        assertNotNull(wasteAlmost);
+        assertEquals("Maintenance Box Nearly Full", wasteAlmost.title);
+        assertFalse(wasteAlmost.blocking);
+
+        PrinterAlertMapper.Alert wasteFull = PrinterAlertMapper.mapSingle("marker-waste-full");
+        assertNotNull(wasteFull);
+        assertEquals("Maintenance Box Full", wasteFull.title);
+        assertTrue(wasteFull.blocking);
+
+        // Blocking must win over warning in mostSevere()
+        PrinterAlertMapper.Alert top = PrinterAlertMapper.mostSevere(
+                Arrays.asList("marker-supply-low-warning", "media-jam", "marker-waste-almost-full"));
+        assertNotNull(top);
+        assertEquals("Paper Jam", top.title);
+    }
+
+    @Test
+    public void printProgressMath_usesImpressionsCompletedMonotonically() {
+        int p0 = PrintProgressMath.pollTotalWithImpressions(85, 0, 5, 0, 50);
+        int p2 = PrintProgressMath.pollTotalWithImpressions(85, 2, 5, 1, 50);
+        int p4 = PrintProgressMath.pollTotalWithImpressions(85, 4, 5, 2, 50);
+        int p5 = PrintProgressMath.pollTotalWithImpressions(85, 5, 5, 3, 50);
+        assertTrue(p2 > p0);
+        assertTrue(p4 > p2);
+        assertTrue(p5 >= p4);
+        assertEquals(98, p5);
+
+        assertEquals(6, PrintProgressMath.totalPhotoCopies(new int[]{1, 2, 3}));
+        assertEquals(2, PrintProgressMath.totalPhotoCopies(new int[]{0, -1}));
+    }
+
+    @Test
+    public void printerCapabilities_detectsCreateJobAndSendDocument() {
+        PrinterCapabilities caps = new PrinterCapabilities();
+        assertFalse(caps.supportsCreateJobAndSendDocument());
+        caps.supportedOperations = Arrays.asList(0x0002, 0x0005, 0x0006, 0x0008);
+        assertTrue(caps.supportsCreateJobAndSendDocument());
+    }
+
+    @Test
+    public void photoItem_orderingRotationAndCopyMath() {
+        PhotoItem a = new PhotoItem("content://a", 0, 2);
+        PhotoItem b = new PhotoItem("content://b", 270, 3);
+        PhotoItem c = new PhotoItem("content://c", 90, 150);
+        assertEquals(99, c.copies); // clamped to 99
+        b.rotate90();
+        assertEquals(0, b.rotationDeg);
+
+        List<PhotoItem> list = new ArrayList<>(Arrays.asList(a, b, c));
+        assertEquals(2 + 3 + 99, PhotoItem.totalCopies(list));
+
+        assertEquals(1, PhotoItem.move(list, 0, 1));
+        assertEquals("content://b", list.get(0).uriString);
+        assertEquals("content://a", list.get(1).uriString);
+
+        // Out-of-bounds move is a safe no-op
+        assertEquals(0, PhotoItem.move(list, 0, -1));
+        assertEquals(2, PhotoItem.move(list, 2, 1));
+    }
+
+    @Test
+    public void officeConverter_parsesDocxXlsxPptxAndDetectsLegacy() {
+        assertTrue(OfficeConverter.isOfficeMimeOrName(OfficeConverter.MIME_DOCX, "report.docx"));
+        assertTrue(OfficeConverter.isLegacyBinaryOffice(OfficeConverter.MIME_DOC, "old.doc"));
+        assertFalse(OfficeConverter.isLegacyBinaryOffice(OfficeConverter.MIME_DOCX, "modern.docx"));
+
+        Map<String, String> docxMap = new HashMap<>();
+        docxMap.put("word/document.xml",
+                "<w:document><w:body>"
+                        + "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Hello &amp; Welcome</w:t></w:r></w:p>"
+                        + "<w:p><w:r><w:t>Body text line.</w:t></w:r></w:p>"
+                        + "</w:body></w:document>");
+        List<OfficeConverter.TextBlock> docxBlocks = OfficeConverter.extractBlocks(docxMap);
+        assertEquals(2, docxBlocks.size());
+        assertTrue(docxBlocks.get(0).heading);
+        assertEquals("Hello & Welcome", docxBlocks.get(0).text);
+        assertEquals("Body text line.", docxBlocks.get(1).text);
+
+        Map<String, String> xlsxMap = new HashMap<>();
+        xlsxMap.put("xl/sharedStrings.xml", "<sst><si><t>Item</t></si><si><t>Price</t></si></sst>");
+        xlsxMap.put("xl/worksheets/sheet1.xml",
+                "<worksheet><sheetData><row><c t=\"s\"><v>0</v></c><c t=\"s\"><v>1</v></c></row></sheetData></worksheet>");
+        List<OfficeConverter.TextBlock> xlsxBlocks = OfficeConverter.extractBlocks(xlsxMap);
+        assertEquals(2, xlsxBlocks.size());
+        assertTrue(xlsxBlocks.get(1).text.contains("Item"));
+        assertTrue(xlsxBlocks.get(1).text.contains("Price"));
+
+        Map<String, String> pptxMap = new HashMap<>();
+        pptxMap.put("ppt/slides/slide1.xml", "<p:sld><a:p><a:r><a:t>Slide Title</a:t></a:r></a:p></p:sld>");
+        List<OfficeConverter.TextBlock> pptxBlocks = OfficeConverter.extractBlocks(pptxMap);
+        assertEquals(2, pptxBlocks.size());
+        assertEquals("Slide 1", pptxBlocks.get(0).text);
+        assertEquals("Slide Title", pptxBlocks.get(1).text);
+    }
+
+    @Test
+    public void esclClient_parsesAdfDuplexCapabilityAndEmitsXml() {
+        String xmlWithDuplex = "<scan:ScannerCapabilities>"
+                + "<scan:Adf><scan:AdfSimplexInputCaps/><scan:AdfDuplexInputCaps/></scan:Adf>"
+                + "</scan:ScannerCapabilities>";
+        EsclClient.ScanCapabilities caps = new EsclClient.ScanCapabilities();
+        EsclClient.parseCapabilitiesXml(xmlWithDuplex, caps);
+        assertTrue(caps.hasAdf);
+        assertTrue(caps.supportsAdfDuplex);
+
+        String xmlNoDuplex = "<scan:ScannerCapabilities><scan:Platen/></scan:ScannerCapabilities>";
+        EsclClient.ScanCapabilities caps2 = new EsclClient.ScanCapabilities();
+        EsclClient.parseCapabilitiesXml(xmlNoDuplex, caps2);
+        assertFalse(caps2.supportsAdfDuplex);
+
+        String adfXml = EsclClient.buildScanXml("2.63", true, false, 2480, 3507,
+                "Feeder", "RGB24", 300, "application/pdf", true);
+        assertTrue(adfXml.contains("<scan:Duplex>true</scan:Duplex>"));
+
+        String platenXml = EsclClient.buildScanXml("2.63", true, false, 2480, 3507,
+                "Platen", "RGB24", 300, "image/jpeg", true);
+        assertFalse(platenXml.contains("<scan:Duplex>true</scan:Duplex>"));
+    }
+}
