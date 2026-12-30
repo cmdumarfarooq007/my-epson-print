@@ -23,6 +23,11 @@ public class PrinterCapabilities implements Serializable {
     public List<String> supportedMediaSources = new ArrayList<>();
     public List<Integer> supportedQualities = new ArrayList<>();
     public List<String> supportedFormats = new ArrayList<>();
+    public List<Integer> supportedOperations = new ArrayList<>();
+
+    public boolean supportsCreateJobAndSendDocument() {
+        return supportedOperations.contains(0x0005) && supportedOperations.contains(0x0006);
+    }
 
     public boolean supportsAnyDuplex() {
         return supportsDuplexLongEdge || supportsDuplexShortEdge;

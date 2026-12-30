@@ -63,4 +63,31 @@ public final class PrintProgressMath {
     public static int maxPollAttempts(int pageCount) {
         return Math.max(30, Math.min(180, Math.max(1, pageCount) * 15));
     }
+
+    /**
+     * Progress during completion polling when the printer reports real job-impressions-completed.
+     * Falls back monotonically to {@link #pollTotal(int, int, int)} when impressionsCompleted &lt;= 0.
+     */
+    public static int pollTotalWithImpressions(int basePct, int impressionsCompleted,
+                                               int totalPages, int fallbackAttempt, int maxAttempts) {
+        int base = Math.max(0, Math.min(98, basePct));
+        int fallback = pollTotal(base, fallbackAttempt, maxAttempts);
+        if (impressionsCompleted <= 0 || totalPages <= 0) {
+            return fallback;
+        }
+        int done = Math.min(impressionsCompleted, totalPages);
+        int span = 98 - base;
+        int byPages = Math.min(98, base + (done * span) / totalPages);
+        return Math.max(fallback, byPages);
+    }
+
+    /** Total physical photo sheets across per-photo copy counts (for 1-up photo printing). */
+    public static int totalPhotoCopies(int[] copiesPerPhoto) {
+        if (copiesPerPhoto == null || copiesPerPhoto.length == 0) return 0;
+        int total = 0;
+        for (int c : copiesPerPhoto) {
+            total += Math.max(1, c);
+        }
+        return total;
+    }
 }

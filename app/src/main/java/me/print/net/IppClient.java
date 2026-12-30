@@ -28,9 +28,20 @@ import me.print.model.PrinterInfo;
  */
 public class IppClient {
     private static final short IPP_OP_PRINT_JOB = 0x0002;
+    private static final short IPP_OP_CREATE_JOB = 0x0005;
+    private static final short IPP_OP_SEND_DOCUMENT = 0x0006;
     private static final short IPP_OP_CANCEL_JOB = 0x0008;
     private static final short IPP_OP_GET_JOB_ATTRIBUTES = 0x0009;
     private static final short IPP_OP_GET_PRINTER_ATTRIBUTES = 0x000B;
+
+    public static class JobAttributes {
+        public boolean ok = false;
+        public int jobState = -1;
+        public int impressionsCompleted = -1;
+        public int mediaSheetsCompleted = -1;
+        public List<String> jobStateReasons = new ArrayList<>();
+        public List<String> printerStateReasons = new ArrayList<>();
+    }
 
     private static final byte TAG_OPERATION = 0x01;
     private static final byte TAG_JOB = 0x02;
@@ -135,6 +146,7 @@ public class IppClient {
             writeAdditionalString(out, VAL_KEYWORD, "media-type-supported");
             writeAdditionalString(out, VAL_KEYWORD, "media-source-supported");
             writeAdditionalString(out, VAL_KEYWORD, "print-quality-supported");
+            writeAdditionalString(out, VAL_KEYWORD, "operations-supported");
             out.writeByte(TAG_END);
 
             byte[] response = postIpp(printer, buf.toByteArray(), 3500, 5000, null, null);
@@ -164,6 +176,7 @@ public class IppClient {
             caps.supportedMediaTypes = parsed.getStrings("media-type-supported");
             caps.supportedMediaSources = parsed.getStrings("media-source-supported");
             caps.supportedQualities = parsed.getInts("print-quality-supported");
+            caps.supportedOperations = parsed.getInts("operations-supported");
 
             if (!status.supportedSides.isEmpty()) {
                 caps.supportsDuplexLongEdge = me.print.model.PrinterCapabilities.containsIgnoreCase(
@@ -611,11 +624,125 @@ public class IppClient {
     }
 
     /**
-     * Queries RFC 8011 job-state for a submitted print job.
-     * Returns -1 if unavailable.
+     * Sends Create-Job (0x0005) to open a multi-document IPP job container.
      */
-    public static int getJobState(PrinterInfo printer, int jobId) {
-        if (jobId <= 0) return -1;
+    public static PrintResult createJob(PrinterInfo printer, PrintOptions opts) {
+        PrintResult result = new PrintResult();
+        try {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream(512);
+            DataOutputStream out = new DataOutputStream(buf);
+            out.writeByte(2);
+            out.writeByte(0);
+            out.writeShort(IPP_OP_CREATE_JOB);
+            out.writeInt(5);
+
+            out.writeByte(TAG_OPERATION);
+            writeStringAttr(out, VAL_CHARSET, "attributes-charset", "utf-8");
+            writeStringAttr(out, VAL_NATURAL_LANG, "attributes-natural-language", "en");
+            writeStringAttr(out, VAL_URI, "printer-uri", printer.getIppUri());
+            writeStringAttr(out, VAL_NAME_NO_LANG, "requesting-user-name", "MyEpsonPrint");
+            writeStringAttr(out, VAL_NAME_NO_LANG, "job-name", opts.jobName);
+
+            out.writeByte(TAG_JOB);
+            writeIntAttr(out, VAL_INTEGER, "copies", Math.max(1, opts.copies));
+            if (opts.media != null && !opts.media.isEmpty()) {
+                writeStringAttr(out, VAL_KEYWORD, "media", opts.media);
+            }
+            if (opts.sides != null && !opts.sides.isEmpty()) {
+                writeStringAttr(out, VAL_KEYWORD, "sides", opts.sides);
+            }
+            if (opts.colorMode != null && !opts.colorMode.isEmpty()) {
+                writeStringAttr(out, VAL_KEYWORD, "print-color-mode", opts.colorMode);
+            }
+            if (opts.mediaSource != null && !opts.mediaSource.isEmpty() && !"auto".equals(opts.mediaSource)) {
+                writeStringAttr(out, VAL_KEYWORD, "media-source", opts.mediaSource);
+            }
+            if (opts.mediaType != null && !opts.mediaType.isEmpty()) {
+                writeStringAttr(out, VAL_KEYWORD, "media-type", opts.mediaType);
+            }
+            writeIntAttr(out, VAL_ENUM, "print-quality", opts.quality);
+            out.writeByte(TAG_END);
+
+            byte[] response = postIppWithUpgrade(printer, printer.getIppHttpUrl(), buf.toByteArray(),
+                    8000, 15000, true, null, null, null);
+            IppResponse parsed = parseResponse(response);
+            result.ippStatus = parsed.statusCode;
+            result.ok = parsed.statusCode < 0x0400;
+            result.jobId = parsed.firstInt("job-id", -1);
+            result.jobUri = parsed.firstString("job-uri", "");
+            String msg = parsed.firstString("status-message", "");
+            result.message = result.ok
+                    ? (msg.isEmpty() ? "Job created" : msg)
+                    : friendlyIppError(parsed.statusCode, msg);
+        } catch (Exception e) {
+            result.ok = false;
+            result.message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+        }
+        return result;
+    }
+
+    /**
+     * Sends Send-Document (0x0006) for a document belonging to an existing Create-Job jobId.
+     */
+    public static PrintResult sendDocument(PrinterInfo printer, int jobId, byte[] documentBytes,
+                                           String documentFormat, boolean lastDocument,
+                                           UploadProgress progress, AtomicBoolean cancelled,
+                                           AtomicReference<HttpURLConnection> activeConn) {
+        PrintResult result = new PrintResult();
+        result.jobId = jobId;
+        if (cancelled != null && cancelled.get()) {
+            result.ok = false;
+            result.message = "Canceled";
+            return result;
+        }
+        try {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream(documentBytes.length + 256);
+            DataOutputStream out = new DataOutputStream(buf);
+            out.writeByte(2);
+            out.writeByte(0);
+            out.writeShort(IPP_OP_SEND_DOCUMENT);
+            out.writeInt(6);
+
+            out.writeByte(TAG_OPERATION);
+            writeStringAttr(out, VAL_CHARSET, "attributes-charset", "utf-8");
+            writeStringAttr(out, VAL_NATURAL_LANG, "attributes-natural-language", "en");
+            writeStringAttr(out, VAL_URI, "printer-uri", printer.getIppUri());
+            writeIntAttr(out, VAL_INTEGER, "job-id", jobId);
+            writeStringAttr(out, VAL_NAME_NO_LANG, "requesting-user-name", "MyEpsonPrint");
+            if (documentFormat != null && !documentFormat.isEmpty()) {
+                writeStringAttr(out, VAL_MIME, "document-format", documentFormat);
+            }
+            writeBooleanAttr(out, "last-document", lastDocument);
+            out.writeByte(TAG_END);
+            out.write(documentBytes);
+
+            byte[] response = postIppWithUpgrade(printer, printer.getIppHttpUrl(), buf.toByteArray(),
+                    8000, 30000, true, progress, cancelled, activeConn);
+            IppResponse parsed = parseResponse(response);
+            result.ippStatus = parsed.statusCode;
+            result.ok = parsed.statusCode < 0x0400;
+            int returnedId = parsed.firstInt("job-id", jobId);
+            if (returnedId > 0) result.jobId = returnedId;
+            result.jobUri = parsed.firstString("job-uri", "");
+            String msg = parsed.firstString("status-message", "");
+            result.message = result.ok
+                    ? (msg.isEmpty() ? "Document sent" : msg)
+                    : friendlyIppError(parsed.statusCode, msg);
+        } catch (Exception e) {
+            result.ok = false;
+            result.message = (cancelled != null && cancelled.get())
+                    ? "Canceled"
+                    : (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+        }
+        return result;
+    }
+
+    /**
+     * Queries RFC 8011 job attributes including physical page counts and state reasons.
+     */
+    public static JobAttributes getJobAttributes(PrinterInfo printer, int jobId) {
+        JobAttributes attrs = new JobAttributes();
+        if (jobId <= 0) return attrs;
         try {
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(buf);
@@ -630,15 +757,31 @@ public class IppClient {
             writeStringAttr(out, VAL_URI, "printer-uri", printer.getIppUri());
             writeIntAttr(out, VAL_INTEGER, "job-id", jobId);
             writeStringAttr(out, VAL_KEYWORD, "requested-attributes", "job-state");
+            writeAdditionalString(out, VAL_KEYWORD, "job-state-reasons");
+            writeAdditionalString(out, VAL_KEYWORD, "job-impressions-completed");
+            writeAdditionalString(out, VAL_KEYWORD, "job-media-sheets-completed");
             out.writeByte(TAG_END);
 
             byte[] response = postIpp(printer, buf.toByteArray(), 3500, 4000, null, null);
             IppResponse parsed = parseResponse(response);
-            if (parsed.statusCode >= 0x0400) return -1;
-            return parsed.firstInt("job-state", -1);
+            if (parsed.statusCode >= 0x0400) return attrs;
+            attrs.ok = true;
+            attrs.jobState = parsed.firstInt("job-state", -1);
+            attrs.impressionsCompleted = parsed.firstInt("job-impressions-completed", -1);
+            attrs.mediaSheetsCompleted = parsed.firstInt("job-media-sheets-completed", -1);
+            attrs.jobStateReasons = parsed.getStrings("job-state-reasons");
+            return attrs;
         } catch (Exception e) {
-            return -1;
+            return attrs;
         }
+    }
+
+    /**
+     * Queries RFC 8011 job-state for a submitted print job.
+     * Returns -1 if unavailable.
+     */
+    public static int getJobState(PrinterInfo printer, int jobId) {
+        return getJobAttributes(printer, jobId).jobState;
     }
 
     /**
@@ -862,6 +1005,15 @@ public class IppClient {
         out.write(nb);
         out.writeShort(4);
         out.writeInt(val);
+    }
+
+    private static void writeBooleanAttr(DataOutputStream out, String name, boolean val) throws IOException {
+        byte[] nb = name.getBytes(StandardCharsets.UTF_8);
+        out.writeByte(VAL_BOOLEAN);
+        out.writeShort(nb.length);
+        out.write(nb);
+        out.writeShort(1);
+        out.writeByte(val ? 1 : 0);
     }
 
     private static String guessColor(String name) {

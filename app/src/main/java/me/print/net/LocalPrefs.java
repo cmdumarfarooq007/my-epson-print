@@ -45,6 +45,7 @@ public class LocalPrefs {
     private static final String KEY_SCAN_COLOR = "scan_color";
     private static final String KEY_SCAN_DPI = "scan_dpi";
     private static final String KEY_SCAN_FORMAT = "scan_format";
+    private static final String KEY_SCAN_DUPLEX = "scan_duplex";
     private static final String KEY_PRINT_HISTORY = "print_history_json";
     private static final String KEY_SHOW_ALL_NEARBY = "show_all_nearby_printers";
     private static final int MAX_HISTORY = 15;
@@ -135,6 +136,7 @@ public class LocalPrefs {
         public int colorIdx = 0;  // 0=Color, 1=Grayscale, 2=B&W
         public int dpiIdx = 0;    // 0=150dpi, 1=300dpi, 2=600dpi
         public int formatIdx = 0; // 0=JPEG, 1=PDF
+        public boolean duplex = false;
     }
 
     public static void saveScanSettings(Context ctx, ScanSettings s) {
@@ -145,6 +147,7 @@ public class LocalPrefs {
                     .putInt(KEY_SCAN_COLOR, s.colorIdx)
                     .putInt(KEY_SCAN_DPI, s.dpiIdx)
                     .putInt(KEY_SCAN_FORMAT, s.formatIdx)
+                    .putBoolean(KEY_SCAN_DUPLEX, s.duplex)
                     .apply();
         }
     }
@@ -158,6 +161,7 @@ public class LocalPrefs {
             s.colorIdx = sp.getInt(KEY_SCAN_COLOR, 0);
             s.dpiIdx = sp.getInt(KEY_SCAN_DPI, 0);
             s.formatIdx = sp.getInt(KEY_SCAN_FORMAT, 0);
+            s.duplex = sp.getBoolean(KEY_SCAN_DUPLEX, false);
             return s;
         }
     }
@@ -196,6 +200,7 @@ public class LocalPrefs {
                 o.put("mediaSources", new JSONArray(caps.supportedMediaSources));
                 o.put("qualities", new JSONArray(caps.supportedQualities));
                 o.put("formats", new JSONArray(caps.supportedFormats));
+                o.put("ops", new JSONArray(caps.supportedOperations));
                 root.put(printerKey.trim().toLowerCase(), o);
                 sp.edit().putString(KEY_CAPS_BY_PRINTER, root.toString()).apply();
             } catch (Exception ignored) {}
@@ -221,6 +226,7 @@ public class LocalPrefs {
                 caps.supportedMediaSources = jsonToStringList(o.optJSONArray("mediaSources"));
                 caps.supportedQualities = jsonToIntList(o.optJSONArray("qualities"));
                 caps.supportedFormats = jsonToStringList(o.optJSONArray("formats"));
+                caps.supportedOperations = jsonToIntList(o.optJSONArray("ops"));
             } catch (Exception ignored) {}
         }
         return caps;
