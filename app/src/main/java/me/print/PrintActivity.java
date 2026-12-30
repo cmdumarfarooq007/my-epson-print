@@ -1426,7 +1426,7 @@ public class PrintActivity extends AppCompatActivity {
                                     latch.countDown();
                                     return;
                                 }
-                                android.app.Dialog d = new AppDialog.Builder(this)
+                                android.app.Dialog duplexDlg = new AppDialog.Builder(this)
                                         .setTitle("2-Sided Printing Unavailable")
                                         .setMessage("This printer rejected raw PDF format (0x040A). Printing pages as images will be ONE-SIDED only.\n\nContinue one-sided?")
                                         .setPositiveButton("Continue One-Sided", () -> {
@@ -1442,7 +1442,7 @@ public class PrintActivity extends AppCompatActivity {
                                             latch.countDown();
                                         })
                                         .show();
-                                if (d == null) {
+                                if (duplexDlg == null) {
                                     cancelled.set(true);
                                     latch.countDown();
                                 }
