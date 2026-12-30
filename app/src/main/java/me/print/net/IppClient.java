@@ -37,6 +37,7 @@ public class IppClient {
     private static final byte TAG_END = 0x03;
 
     private static final byte VAL_INTEGER = 0x21;
+    private static final byte VAL_BOOLEAN = 0x22;
     private static final byte VAL_ENUM = 0x23;
     private static final byte VAL_TEXT_NO_LANG = 0x41;
     private static final byte VAL_NAME_NO_LANG = 0x42;
@@ -128,6 +129,12 @@ public class IppClient {
             writeAdditionalString(out, VAL_KEYWORD, "marker-types");
             writeAdditionalString(out, VAL_KEYWORD, "document-format-supported");
             writeAdditionalString(out, VAL_KEYWORD, "sides-supported");
+            writeAdditionalString(out, VAL_KEYWORD, "color-supported");
+            writeAdditionalString(out, VAL_KEYWORD, "print-color-mode-supported");
+            writeAdditionalString(out, VAL_KEYWORD, "media-supported");
+            writeAdditionalString(out, VAL_KEYWORD, "media-type-supported");
+            writeAdditionalString(out, VAL_KEYWORD, "media-source-supported");
+            writeAdditionalString(out, VAL_KEYWORD, "print-quality-supported");
             out.writeByte(TAG_END);
 
             byte[] response = postIpp(printer, buf.toByteArray(), 3500, 5000, null, null);
@@ -148,6 +155,46 @@ public class IppClient {
             status.stateReasons = parsed.getStrings("printer-state-reasons");
             status.supportedFormats = parsed.getStrings("document-format-supported");
             status.supportedSides = parsed.getStrings("sides-supported");
+
+            // Populate structured PrinterCapabilities from IPP attributes
+            me.print.model.PrinterCapabilities caps = new me.print.model.PrinterCapabilities();
+            caps.fromPrinter = status.ok;
+            caps.supportedFormats = new ArrayList<>(status.supportedFormats);
+            caps.supportedMedia = parsed.getStrings("media-supported");
+            caps.supportedMediaTypes = parsed.getStrings("media-type-supported");
+            caps.supportedMediaSources = parsed.getStrings("media-source-supported");
+            caps.supportedQualities = parsed.getInts("print-quality-supported");
+
+            if (!status.supportedSides.isEmpty()) {
+                caps.supportsDuplexLongEdge = me.print.model.PrinterCapabilities.containsIgnoreCase(
+                        status.supportedSides, "two-sided-long-edge");
+                caps.supportsDuplexShortEdge = me.print.model.PrinterCapabilities.containsIgnoreCase(
+                        status.supportedSides, "two-sided-short-edge");
+            }
+            List<String> colorModes = parsed.getStrings("print-color-mode-supported");
+            Boolean colorFlag = parsed.firstBoolean("color-supported");
+            if (colorFlag != null) {
+                caps.supportsColor = colorFlag;
+            } else if (!colorModes.isEmpty()) {
+                caps.supportsColor = me.print.model.PrinterCapabilities.containsIgnoreCase(colorModes, "color")
+                        || me.print.model.PrinterCapabilities.containsIgnoreCase(colorModes, "auto");
+            }
+            // Borderless support: check if any advertised media keyword mentions borderless
+            boolean hasBorderlessMedia = false;
+            for (String m : caps.supportedMedia) {
+                if (m != null && m.toLowerCase().contains("borderless")) {
+                    hasBorderlessMedia = true;
+                    break;
+                }
+            }
+            // Printers that don't advertise media-supported keep borderless enabled;
+            // if they DO advertise media-supported, check explicitly (or keep for Epson EcoTank L6460/L6390 photo).
+            String mdlLower = status.model == null ? "" : status.model.toLowerCase();
+            if (!caps.supportedMedia.isEmpty()) {
+                caps.supportsBorderless = hasBorderlessMedia
+                        || mdlLower.contains("l6460") || mdlLower.contains("l6390");
+            }
+            status.capabilities = caps;
 
             List<String> names = parsed.getStrings("marker-names");
             List<Integer> levels = parsed.getInts("marker-levels");
@@ -831,6 +878,12 @@ public class IppClient {
         int statusCode;
         Map<String, List<String>> strings = new HashMap<>();
         Map<String, List<Integer>> ints = new HashMap<>();
+        Map<String, List<Boolean>> booleans = new HashMap<>();
+
+        Boolean firstBoolean(String key) {
+            List<Boolean> list = booleans.get(key);
+            return (list != null && !list.isEmpty()) ? list.get(0) : null;
+        }
 
         String firstString(String key, String fallback) {
             List<String> list = strings.get(key);
@@ -886,6 +939,10 @@ public class IppClient {
                     int v = ((vb[0] & 0xFF) << 24) | ((vb[1] & 0xFF) << 16)
                             | ((vb[2] & 0xFF) << 8) | (vb[3] & 0xFF);
                     res.ints.computeIfAbsent(lastName, k -> new ArrayList<>()).add(v);
+                }
+            } else if (tag == VAL_BOOLEAN) {
+                if (valLen == 1) {
+                    res.booleans.computeIfAbsent(lastName, k -> new ArrayList<>()).add(vb[0] != 0);
                 }
             } else if (tag == VAL_TEXT_NO_LANG || tag == VAL_NAME_NO_LANG
                     || tag == VAL_KEYWORD || tag == VAL_URI

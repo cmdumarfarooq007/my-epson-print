@@ -114,6 +114,7 @@ public class PrinterInfo implements Serializable {
         public List<InkLevel> inkLevels = new ArrayList<>();
         public List<String> supportedFormats = new ArrayList<>();
         public List<String> supportedSides = new ArrayList<>();
+        public PrinterCapabilities capabilities = new PrinterCapabilities();
         public String errorMessage = null;
         public boolean ok = false;
     }

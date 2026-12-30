@@ -94,8 +94,11 @@ public class PrintActivity extends AppCompatActivity {
 
     private final ActivityResultLauncher<Intent> settingsLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-                settings = LocalPrefs.loadPrintSettings(this);
                 printer = LocalPrefs.loadPrinter(this);
+                String pKey = printer != null ? printer.getUniqueKey() : "";
+                settings = LocalPrefs.loadPrintSettings(this, pKey);
+                me.print.model.PrinterCapabilities caps = LocalPrefs.loadCapabilities(this, pKey);
+                caps.clamp(settings);
                 if (result.getData() != null) {
                     copies = result.getData().getIntExtra(PrintSettingsActivity.EXTRA_COPIES, copies);
                     photosPerPage = result.getData().getIntExtra(PrintSettingsActivity.EXTRA_NUP, photosPerPage);
@@ -683,16 +686,23 @@ public class PrintActivity extends AppCompatActivity {
             PrinterWifiHelper.showConnectToPrinterDialog(this, printer, () -> pendingAutoPrint = false);
             return;
         }
-        List<PrinterInfo> saved = LocalPrefs.loadAllPrinters(this);
-        if (saved.isEmpty()) {
+        if (printer == null) {
+            printer = LocalPrefs.loadPrinter(this);
+        }
+        if (printer == null) {
             new MaterialAlertDialogBuilder(this)
                     .setTitle("Printer Is Not Selected")
-                    .setMessage("Please add or select a printer on the Home screen first.")
-                    .setPositiveButton("OK", null)
+                    .setMessage("Tap the Settings gear above to pick a live printer, or add one on the Home screen.")
+                    .setPositiveButton("Open Settings", (d, w) -> openSettingsScreen())
+                    .setNegativeButton("Close", null)
                     .show();
             return;
         }
-        showPrinterStatusPicker(saved);
+        // Print directly to the currently selected printer (no second chooser popup)
+        // after clamping settings against that printer's cached capabilities.
+        me.print.model.PrinterCapabilities caps = LocalPrefs.loadCapabilities(this, printer.getUniqueKey());
+        caps.clamp(settings);
+        dispatchToPrinter(printer);
     }
 
     private void showPrinterStatusPicker(List<PrinterInfo> printers) {

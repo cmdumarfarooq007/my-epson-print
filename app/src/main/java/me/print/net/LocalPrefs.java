@@ -176,6 +176,131 @@ public class LocalPrefs {
         public boolean sharpness = false;
     }
 
+    private static final String KEY_SETTINGS_BY_PRINTER = "settings_by_printer_json";
+    private static final String KEY_CAPS_BY_PRINTER = "caps_by_printer_json";
+
+    public static void saveCapabilities(Context ctx, String printerKey, me.print.model.PrinterCapabilities caps) {
+        if (printerKey == null || printerKey.trim().isEmpty() || caps == null) return;
+        synchronized (LOCK) {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            try {
+                JSONObject root = new JSONObject(sp.getString(KEY_CAPS_BY_PRINTER, "{}"));
+                JSONObject o = new JSONObject();
+                o.put("fromPrinter", caps.fromPrinter);
+                o.put("duplexLong", caps.supportsDuplexLongEdge);
+                o.put("duplexShort", caps.supportsDuplexShortEdge);
+                o.put("color", caps.supportsColor);
+                o.put("borderless", caps.supportsBorderless);
+                o.put("media", new JSONArray(caps.supportedMedia));
+                o.put("mediaTypes", new JSONArray(caps.supportedMediaTypes));
+                o.put("mediaSources", new JSONArray(caps.supportedMediaSources));
+                o.put("qualities", new JSONArray(caps.supportedQualities));
+                o.put("formats", new JSONArray(caps.supportedFormats));
+                root.put(printerKey.trim().toLowerCase(), o);
+                sp.edit().putString(KEY_CAPS_BY_PRINTER, root.toString()).apply();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public static me.print.model.PrinterCapabilities loadCapabilities(Context ctx, String printerKey) {
+        me.print.model.PrinterCapabilities caps = new me.print.model.PrinterCapabilities();
+        if (printerKey == null || printerKey.trim().isEmpty()) return caps;
+        synchronized (LOCK) {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            try {
+                JSONObject root = new JSONObject(sp.getString(KEY_CAPS_BY_PRINTER, "{}"));
+                JSONObject o = root.optJSONObject(printerKey.trim().toLowerCase());
+                if (o == null) return caps;
+                caps.fromPrinter = o.optBoolean("fromPrinter", false);
+                caps.supportsDuplexLongEdge = o.optBoolean("duplexLong", true);
+                caps.supportsDuplexShortEdge = o.optBoolean("duplexShort", true);
+                caps.supportsColor = o.optBoolean("color", true);
+                caps.supportsBorderless = o.optBoolean("borderless", true);
+                caps.supportedMedia = jsonToStringList(o.optJSONArray("media"));
+                caps.supportedMediaTypes = jsonToStringList(o.optJSONArray("mediaTypes"));
+                caps.supportedMediaSources = jsonToStringList(o.optJSONArray("mediaSources"));
+                caps.supportedQualities = jsonToIntList(o.optJSONArray("qualities"));
+                caps.supportedFormats = jsonToStringList(o.optJSONArray("formats"));
+            } catch (Exception ignored) {}
+        }
+        return caps;
+    }
+
+    private static List<String> jsonToStringList(JSONArray arr) {
+        List<String> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            String s = arr.optString(i, null);
+            if (s != null) out.add(s);
+        }
+        return out;
+    }
+
+    private static List<Integer> jsonToIntList(JSONArray arr) {
+        List<Integer> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            out.add(arr.optInt(i, 0));
+        }
+        return out;
+    }
+
+    public static void savePrintSettings(Context ctx, String printerKey, PrintSettings s) {
+        if (s == null) return;
+        savePrintSettings(ctx, s); // keep global fallback updated
+        if (printerKey == null || printerKey.trim().isEmpty()) return;
+        synchronized (LOCK) {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            try {
+                JSONObject root = new JSONObject(sp.getString(KEY_SETTINGS_BY_PRINTER, "{}"));
+                JSONObject o = new JSONObject();
+                o.put("paper", s.paper);
+                o.put("borderless", s.borderless);
+                o.put("grayscale", s.grayscale);
+                o.put("qualityIdx", s.qualityIdx);
+                o.put("duplexIdx", s.duplexIdx);
+                o.put("useSystemPrint", s.useSystemPrint);
+                o.put("mediaTypeIdx", s.mediaTypeIdx);
+                o.put("paperSourceIdx", s.paperSourceIdx);
+                o.put("printDate", s.printDate);
+                o.put("autoCorrect", s.autoCorrect);
+                o.put("sharpness", s.sharpness);
+                root.put(printerKey.trim().toLowerCase(), o);
+                sp.edit().putString(KEY_SETTINGS_BY_PRINTER, root.toString()).apply();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public static PrintSettings loadPrintSettings(Context ctx, String printerKey) {
+        if (printerKey == null || printerKey.trim().isEmpty()) {
+            return loadPrintSettings(ctx);
+        }
+        synchronized (LOCK) {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            try {
+                JSONObject root = new JSONObject(sp.getString(KEY_SETTINGS_BY_PRINTER, "{}"));
+                JSONObject o = root.optJSONObject(printerKey.trim().toLowerCase());
+                if (o != null) {
+                    PrintSettings s = new PrintSettings();
+                    s.paper = o.optInt("paper", 0);
+                    s.borderless = o.optBoolean("borderless", false);
+                    s.grayscale = o.optBoolean("grayscale", false);
+                    s.qualityIdx = o.optInt("qualityIdx", 1);
+                    s.duplexIdx = o.optInt("duplexIdx", 0);
+                    s.useSystemPrint = o.optBoolean("useSystemPrint", false);
+                    s.mediaTypeIdx = o.optInt("mediaTypeIdx", 0);
+                    s.paperSourceIdx = o.optInt("paperSourceIdx", 0);
+                    s.printDate = o.optBoolean("printDate", false);
+                    s.autoCorrect = o.optBoolean("autoCorrect", false);
+                    s.sharpness = o.optBoolean("sharpness", false);
+                    return s;
+                }
+            } catch (Exception ignored) {}
+        }
+        // Return clean defaults for a newly selected printer so settings never leak
+        return new PrintSettings();
+    }
+
     public static void savePrintSettings(Context ctx, PrintSettings s) {
         synchronized (LOCK) {
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
