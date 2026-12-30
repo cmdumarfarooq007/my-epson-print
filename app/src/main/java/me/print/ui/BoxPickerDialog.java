@@ -167,7 +167,10 @@ public final class BoxPickerDialog {
             card.post(() -> {
                 if (dialog.isShowing() && !activity.isFinishing() && !activity.isDestroyed()
                         && card.getHeight() > maxHeight && window != null) {
+                    scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
                     window.setLayout(width, maxHeight);
+                    card.requestLayout();
                 }
             });
         }

@@ -57,6 +57,9 @@ public class IppClient {
     private static final byte VAL_CHARSET = 0x47;
     private static final byte VAL_NATURAL_LANG = 0x48;
     private static final byte VAL_MIME = 0x49;
+    private static final byte VAL_BEGIN_COLLECTION = 0x34;
+    private static final byte VAL_END_COLLECTION = 0x37;
+    private static final byte VAL_MEMBER_ATTR_NAME = 0x4A;
 
     public static final int IPP_FORMAT_NOT_SUPPORTED = 0x040A;
     public static final int IPP_SERVER_BUSY = 0x0507;
@@ -107,6 +110,7 @@ public class IppClient {
         public int quality = 4; // 3=draft, 4=normal, 5=high
         public String mediaType = "";
         public String mediaSource = "";
+        public boolean borderless = false;
     }
 
     public static class PrintResult {
@@ -147,6 +151,7 @@ public class IppClient {
             writeAdditionalString(out, VAL_KEYWORD, "media-source-supported");
             writeAdditionalString(out, VAL_KEYWORD, "print-quality-supported");
             writeAdditionalString(out, VAL_KEYWORD, "operations-supported");
+            writeAdditionalString(out, VAL_KEYWORD, "pwg-raster-document-sheet-back");
             out.writeByte(TAG_END);
 
             byte[] response = postIpp(printer, buf.toByteArray(), 3500, 5000, null, null);
@@ -177,6 +182,7 @@ public class IppClient {
             caps.supportedMediaSources = parsed.getStrings("media-source-supported");
             caps.supportedQualities = parsed.getInts("print-quality-supported");
             caps.supportedOperations = parsed.getInts("operations-supported");
+            caps.pwgSheetBack = parsed.firstString("pwg-raster-document-sheet-back", "");
 
             if (!status.supportedSides.isEmpty()) {
                 caps.supportsDuplexLongEdge = me.print.model.PrinterCapabilities.containsIgnoreCase(
@@ -319,6 +325,9 @@ public class IppClient {
         if (opts.mediaType != null && !opts.mediaType.isEmpty()) {
             writeStringAttr(out, VAL_KEYWORD, "media-type", opts.mediaType);
         }
+        if (opts.borderless) {
+            writeBorderlessMediaCol(out);
+        }
         writeIntAttr(out, VAL_ENUM, "print-quality", opts.quality);
 
         out.writeByte(TAG_END);
@@ -372,15 +381,19 @@ public class IppClient {
             if (!result.ok && parsed.statusCode == 0x040B &&
                     ((opts.sides != null && !opts.sides.isEmpty())
                             || (opts.mediaSource != null && !opts.mediaSource.isEmpty())
-                            || (opts.mediaType != null && !opts.mediaType.isEmpty()))) {
+                            || (opts.mediaType != null && !opts.mediaType.isEmpty())
+                            || opts.borderless)) {
                 PrintOptions minimal = new PrintOptions();
                 minimal.jobName = opts.jobName;
                 minimal.documentFormat = opts.documentFormat;
                 minimal.copies = opts.copies;
                 minimal.media = opts.media;
-                minimal.sides = "";
+                boolean keepSides = "image/pwg-raster".equalsIgnoreCase(opts.documentFormat)
+                        && (opts.borderless || !opts.mediaSource.isEmpty() || !opts.mediaType.isEmpty());
+                minimal.sides = keepSides ? opts.sides : "";
                 minimal.mediaSource = "";
                 minimal.mediaType = "";
+                minimal.borderless = false;
                 minimal.colorMode = opts.colorMode;
                 minimal.quality = opts.quality;
                 return printJobFileWithRetry(printer, documentFile, minimal, busyAttempt, progress, cancelled, activeConn, onJobAccepted);
@@ -552,6 +565,9 @@ public class IppClient {
             if (opts.mediaType != null && !opts.mediaType.isEmpty()) {
                 writeStringAttr(out, VAL_KEYWORD, "media-type", opts.mediaType);
             }
+            if (opts.borderless) {
+                writeBorderlessMediaCol(out);
+            }
             writeIntAttr(out, VAL_ENUM, "print-quality", opts.quality);
 
             out.writeByte(TAG_END);
@@ -593,7 +609,8 @@ public class IppClient {
             if (!result.ok && parsed.statusCode == 0x040B &&
                     ((opts.sides != null && !opts.sides.isEmpty())
                             || (opts.mediaSource != null && !opts.mediaSource.isEmpty())
-                            || (opts.mediaType != null && !opts.mediaType.isEmpty()))) {
+                            || (opts.mediaType != null && !opts.mediaType.isEmpty())
+                            || opts.borderless)) {
                 PrintOptions minimal = new PrintOptions();
                 minimal.jobName = opts.jobName;
                 minimal.documentFormat = opts.documentFormat;
@@ -602,6 +619,7 @@ public class IppClient {
                 minimal.sides = "";
                 minimal.mediaSource = "";
                 minimal.mediaType = "";
+                minimal.borderless = false;
                 minimal.colorMode = opts.colorMode;
                 minimal.quality = opts.quality;
                 return printJobWithRetry(printer, documentBytes, minimal, busyAttempt, progress, cancelled, activeConn, onJobAccepted);
@@ -663,6 +681,9 @@ public class IppClient {
             }
             if (opts.mediaType != null && !opts.mediaType.isEmpty()) {
                 writeStringAttr(out, VAL_KEYWORD, "media-type", opts.mediaType);
+            }
+            if (opts.borderless) {
+                writeBorderlessMediaCol(out);
             }
             writeIntAttr(out, VAL_ENUM, "print-quality", opts.quality);
             out.writeByte(TAG_END);
@@ -1004,6 +1025,31 @@ public class IppClient {
         out.writeShort(0);
         out.writeShort(vb.length);
         out.write(vb);
+    }
+
+    private static void writeBorderlessMediaCol(DataOutputStream out) throws IOException {
+        byte[] name = "media-col".getBytes(StandardCharsets.UTF_8);
+        out.writeByte(VAL_BEGIN_COLLECTION);
+        out.writeShort(name.length);
+        out.write(name);
+        out.writeShort(0);
+        String[] margins = new String[]{
+                "media-bottom-margin", "media-left-margin", "media-right-margin", "media-top-margin"
+        };
+        for (String m : margins) {
+            byte[] mb = m.getBytes(StandardCharsets.UTF_8);
+            out.writeByte(VAL_MEMBER_ATTR_NAME);
+            out.writeShort(0);
+            out.writeShort(mb.length);
+            out.write(mb);
+            out.writeByte(VAL_INTEGER);
+            out.writeShort(0);
+            out.writeShort(4);
+            out.writeInt(0);
+        }
+        out.writeByte(VAL_END_COLLECTION);
+        out.writeShort(0);
+        out.writeShort(0);
     }
 
     private static void writeIntAttr(DataOutputStream out, byte tag, String name, int val) throws IOException {

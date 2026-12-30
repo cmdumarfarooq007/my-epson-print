@@ -2,7 +2,9 @@ package me.print.print;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.pdf.PdfRenderer;
 import android.os.ParcelFileDescriptor;
 import java.io.BufferedOutputStream;
@@ -23,6 +25,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class PwgRasterEncoder {
     private static final int HEADER_SIZE = 1796;
     private static final byte[] SYNC_RAS2 = new byte[]{'R', 'a', 'S', '2'};
+
+    public static class EncodingCancelledException extends IOException {
+        public EncodingCancelledException() {
+            super("Encoding canceled by user");
+        }
+    }
 
     public interface PageProgress {
         void onPage(int current, int total);
@@ -67,6 +75,20 @@ public class PwgRasterEncoder {
     public static File encodePdfPagesToFile(Context ctx, byte[] pdfBytes, List<Integer> pageIndices,
                                             int dpi, boolean grayscale, boolean duplex, boolean tumble,
                                             PageProgress progress, AtomicBoolean cancelled) throws IOException {
+        return encodePdfPagesToFile(ctx, pdfBytes, pageIndices, dpi, grayscale, duplex, tumble,
+                0, 0, "", progress, cancelled);
+    }
+
+    /**
+     * Streams multi-page PWG Raster directly to a temp file to avoid OutOfMemoryError
+     * on large PDFs. Scales pages to targetWidthPts x targetHeightPts when provided,
+     * honors pwg-raster-document-sheet-back on duplex back pages, and uses PackBits RLE
+     * repeat runs for compact uploads. Caller is responsible for deleting the returned file.
+     */
+    public static File encodePdfPagesToFile(Context ctx, byte[] pdfBytes, List<Integer> pageIndices,
+                                            int dpi, boolean grayscale, boolean duplex, boolean tumble,
+                                            int targetWidthPts, int targetHeightPts, String sheetBack,
+                                            PageProgress progress, AtomicBoolean cancelled) throws IOException {
         File tmp = File.createTempFile("pwg_pdf_", ".pdf", ctx.getCacheDir());
         File outFile = File.createTempFile("pwg_out_", ".pwg", ctx.getCacheDir());
 
@@ -81,22 +103,53 @@ public class PwgRasterEncoder {
                 int totalPdfPages = renderer.getPageCount();
                 int totalSelected = pageIndices.size();
                 float scale = dpi / 72f;
+                String backMode = sheetBack == null ? "" : sheetBack.trim().toLowerCase();
 
                 for (int i = 0; i < totalSelected; i++) {
                     if (cancelled != null && cancelled.get()) {
-                        throw new IOException("Encoding canceled by user");
+                        throw new EncodingCancelledException();
                     }
                     int pageIdx = pageIndices.get(i);
                     if (pageIdx < 0 || pageIdx >= totalPdfPages) continue;
                     if (progress != null) progress.onPage(i + 1, totalSelected);
 
                     PdfRenderer.Page page = renderer.openPage(pageIdx);
-                    int w = Math.max(8, Math.round(page.getWidth() * scale));
-                    int h = Math.max(8, Math.round(page.getHeight() * scale));
-                    Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    int srcW = Math.max(1, page.getWidth());
+                    int srcH = Math.max(1, page.getHeight());
+                    int outW = (targetWidthPts > 0) ? Math.max(8, Math.round(targetWidthPts * scale))
+                            : Math.max(8, Math.round(srcW * scale));
+                    int outH = (targetHeightPts > 0) ? Math.max(8, Math.round(targetHeightPts * scale))
+                            : Math.max(8, Math.round(srcH * scale));
+                    Bitmap bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
                     bmp.eraseColor(Color.WHITE);
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                    Matrix fit = null;
+                    if (targetWidthPts > 0 && targetHeightPts > 0) {
+                        float fitScale = Math.min((float) outW / srcW, (float) outH / srcH);
+                        float dx = (outW - srcW * fitScale) / 2f;
+                        float dy = (outH - srcH * fitScale) / 2f;
+                        fit = new Matrix();
+                        fit.postScale(fitScale, fitScale);
+                        fit.postTranslate(dx, dy);
+                    } else {
+                        fit = new Matrix();
+                        fit.postScale(scale, scale);
+                    }
+                    page.render(bmp, null, fit, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
                     page.close();
+
+                    boolean isBack = duplex && (i % 2 == 1);
+                    boolean rotate180 = isBack && (
+                            ("rotated".equals(backMode) && !tumble)
+                                    || ("manual-tumble".equals(backMode) && tumble));
+                    if (rotate180) {
+                        Matrix rm = new Matrix();
+                        rm.postRotate(180f, bmp.getWidth() / 2f, bmp.getHeight() / 2f);
+                        Bitmap rot = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), rm, false);
+                        if (rot != bmp) {
+                            bmp.recycle();
+                            bmp = rot;
+                        }
+                    }
 
                     writePage(out, bmp, dpi, grayscale, duplex, tumble, totalSelected, cancelled);
                     bmp.recycle();
@@ -159,7 +212,7 @@ public class PwgRasterEncoder {
         byte[] lineBytes = new byte[bytesPerLine];
         for (int y = 0; y < h; y++) {
             if ((y & 63) == 0 && cancelled != null && cancelled.get()) {
-                throw new IOException("Encoding canceled by user");
+                throw new EncodingCancelledException();
             }
             bmp.getPixels(rowPixels, 0, w, 0, y, w, 1);
             if (grayscale) {
@@ -181,16 +234,48 @@ public class PwgRasterEncoder {
             }
             // Line repeat count byte: 0 = line appears 1 time
             out.write(0);
-            // Encode pixels as literal PackBits chunks (max 128 pixels per chunk)
-            int x = 0;
-            while (x < w) {
-                int run = Math.min(128, w - x);
-                // Control byte for literal run in PWG Raster is (256 - run) -> (128..255)
-                out.write((byte) (256 - run));
-                out.write(lineBytes, x * bytesPerPixel, run * bytesPerPixel);
-                x += run;
-            }
+            // Encode pixels using PWG PackBits RLE (repeat runs 0..127, literal runs 128..255)
+            encodePackBitsRow(out, lineBytes, w, bytesPerPixel);
         }
+    }
+
+    private static void encodePackBitsRow(OutputStream out, byte[] lineBytes, int w, int bpp) throws IOException {
+        int x = 0;
+        while (x < w) {
+            // Check for a repeat run of identical pixels (at least 2 consecutive pixels)
+            int rep = 1;
+            while (x + rep < w && rep < 128 && pixelsEqual(lineBytes, x, x + rep, bpp)) {
+                rep++;
+            }
+            if (rep >= 2) {
+                // Control byte 0..127 means repeat pixel (ctrl + 1) times
+                out.write((byte) (rep - 1));
+                out.write(lineBytes, x * bpp, bpp);
+                x += rep;
+                continue;
+            }
+            // Collect literal run until next repeat of >= 2 pixels or 128 pixels max
+            int lit = 1;
+            while (x + lit < w && lit < 128) {
+                if (x + lit + 1 < w && pixelsEqual(lineBytes, x + lit, x + lit + 1, bpp)) {
+                    break;
+                }
+                lit++;
+            }
+            // Control byte for literal run in PWG Raster is (256 - lit) -> (128..255)
+            out.write((byte) (256 - lit));
+            out.write(lineBytes, x * bpp, lit * bpp);
+            x += lit;
+        }
+    }
+
+    private static boolean pixelsEqual(byte[] buf, int p1, int p2, int bpp) {
+        int o1 = p1 * bpp;
+        int o2 = p2 * bpp;
+        for (int k = 0; k < bpp; k++) {
+            if (buf[o1 + k] != buf[o2 + k]) return false;
+        }
+        return true;
     }
 
     private static void writeAscii(byte[] dst, int offset, int maxLen, String s) {

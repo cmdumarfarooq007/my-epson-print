@@ -203,6 +203,7 @@ public class LocalPrefs {
                 o.put("qualities", new JSONArray(caps.supportedQualities));
                 o.put("formats", new JSONArray(caps.supportedFormats));
                 o.put("ops", new JSONArray(caps.supportedOperations));
+                o.put("pwgSheetBack", caps.pwgSheetBack == null ? "" : caps.pwgSheetBack);
                 root.put(printerKey.trim().toLowerCase(), o);
                 sp.edit().putString(KEY_CAPS_BY_PRINTER, root.toString()).apply();
             } catch (Exception ignored) {}
@@ -229,6 +230,7 @@ public class LocalPrefs {
                 caps.supportedQualities = jsonToIntList(o.optJSONArray("qualities"));
                 caps.supportedFormats = jsonToStringList(o.optJSONArray("formats"));
                 caps.supportedOperations = jsonToIntList(o.optJSONArray("ops"));
+                caps.pwgSheetBack = o.optString("pwgSheetBack", "");
             } catch (Exception ignored) {}
         }
         return caps;

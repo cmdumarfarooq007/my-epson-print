@@ -24,6 +24,20 @@ public class PrinterCapabilities implements Serializable {
     public List<Integer> supportedQualities = new ArrayList<>();
     public List<String> supportedFormats = new ArrayList<>();
     public List<Integer> supportedOperations = new ArrayList<>();
+    public String pwgSheetBack = "";
+
+    public String findBorderlessMediaKeyword(String baseKeyword) {
+        if (baseKeyword == null || baseKeyword.trim().isEmpty()) return baseKeyword;
+        String lower = baseKeyword.trim().toLowerCase();
+        for (String m : supportedMedia) {
+            if (m == null) continue;
+            String ml = m.trim().toLowerCase();
+            if (ml.contains("borderless") && ml.startsWith(lower)) {
+                return m.trim();
+            }
+        }
+        return baseKeyword;
+    }
 
     public boolean supportsCreateJobAndSendDocument() {
         return supportedOperations.contains(0x0005) && supportedOperations.contains(0x0006);

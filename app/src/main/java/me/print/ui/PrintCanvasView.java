@@ -83,8 +83,13 @@ public class PrintCanvasView extends View {
     public void setBitmap(Bitmap bmp, boolean resetPlacement) {
         this.bitmap = bmp;
         if (resetPlacement || !initialized) {
-            isLandscapePage = false;
-            fitToPage();
+            isLandscapePage = (bmp != null && bmp.getWidth() > bmp.getHeight());
+            if (borderless) {
+                fillPage();
+                initialized = true;
+            } else {
+                fitToPage();
+            }
         }
         invalidate();
     }
@@ -168,6 +173,11 @@ public class PrintCanvasView extends View {
 
     public boolean isLandscapePage() {
         return isLandscapePage;
+    }
+
+    public void setLandscapePage(boolean landscape) {
+        this.isLandscapePage = landscape;
+        invalidate();
     }
 
     public int[] getPageSizePts() {
@@ -322,6 +332,16 @@ public class PrintCanvasView extends View {
             case MotionEvent.ACTION_POINTER_DOWN:
                 draggingMove = false;
                 draggingResize = false;
+                return true;
+
+            case MotionEvent.ACTION_POINTER_UP:
+                if (event.getPointerCount() == 2) {
+                    int upIdx = event.getActionIndex();
+                    int remIdx = (upIdx == 0) ? 1 : 0;
+                    lastTouchX = event.getX(remIdx);
+                    lastTouchY = event.getY(remIdx);
+                    draggingMove = true;
+                }
                 return true;
 
             case MotionEvent.ACTION_MOVE:

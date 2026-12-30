@@ -154,15 +154,38 @@
                     android:max="100"
                     android:progress="0" />
 
-                <TextView
-                    android:id="@+id/txtScanStatus"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:gravity="center"
-                    android:textColor="#002B80"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
+                    android:layout_marginTop="6dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:id="@+id/txtScanStatus"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:textColor="#002B80"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnCancelScan"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="8dp"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp"
+                        android:text="CANCEL"
+                        android:textColor="#B42318"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:background="?attr/selectableItemBackground" />
+                </LinearLayout>
             </LinearLayout>
         </FrameLayout>
     </FrameLayout>
@@ -192,6 +215,19 @@
                 android:paddingStart="8dp"
                 android:paddingEnd="8dp" />
         </HorizontalScrollView>
+
+        <TextView
+            android:id="@+id/btnScanAddPage"
+            android:layout_width="40dp"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="+"
+            android:textColor="#93C5FD"
+            android:textSize="26sp"
+            android:textStyle="bold"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?attr/selectableItemBackground" />
 
         <TextView
             android:id="@+id/btnScanPageLeft"

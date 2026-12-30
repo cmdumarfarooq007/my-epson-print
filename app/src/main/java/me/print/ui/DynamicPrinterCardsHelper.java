@@ -53,15 +53,29 @@ public final class DynamicPrinterCardsHelper {
                               boolean wifiConnected,
                               boolean searching,
                               Callbacks callbacks) {
+        render(activity, container, livePrinters, activePrinter, statusMap,
+                wifiConnected, wifiConnected, searching, callbacks);
+    }
+
+    public static void render(Activity activity,
+                              LinearLayout container,
+                              List<PrinterInfo> livePrinters,
+                              PrinterInfo activePrinter,
+                              Map<String, PrinterInfo.PrinterStatus> statusMap,
+                              boolean wifiEnabled,
+                              boolean wifiConnected,
+                              boolean searching,
+                              Callbacks callbacks) {
         if (activity == null || container == null) return;
         container.removeAllViews();
         float d = activity.getResources().getDisplayMetrics().density;
 
-        if (!wifiConnected || livePrinters == null || livePrinters.isEmpty()) {
-            String subtitle = !wifiConnected
+        if (!wifiEnabled || livePrinters == null || livePrinters.isEmpty()) {
+            String subtitle = !wifiEnabled
                     ? "● Wi-Fi not connected"
-                    : (searching ? "● Searching..." : "● No printers found");
-            int subColor = !wifiConnected ? COLOR_RED : COLOR_MUTED;
+                    : (searching ? "● Searching..."
+                    : (!wifiConnected ? "● Wi-Fi not connected" : "● No printers found"));
+            int subColor = (!wifiEnabled || (!wifiConnected && !searching)) ? COLOR_RED : COLOR_MUTED;
             container.addView(buildEmptyCard(activity, d, subtitle, subColor, callbacks));
             return;
         }

@@ -136,6 +136,19 @@ public class PrinterWifiHelper {
             ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
                     .getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm != null) {
+                Network bound = cm.getBoundNetworkForProcess();
+                if (bound != null) {
+                    NetworkCapabilities bc = cm.getNetworkCapabilities(bound);
+                    if (bc != null && bc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            android.net.TransportInfo ti = bc.getTransportInfo();
+                            if (ti instanceof android.net.wifi.WifiInfo) {
+                                String s = cleanSsid(((android.net.wifi.WifiInfo) ti).getSSID());
+                                if (!s.isEmpty()) return s;
+                            }
+                        }
+                    }
+                }
                 Network active = cm.getActiveNetwork();
                 if (active != null) {
                     NetworkCapabilities caps = cm.getNetworkCapabilities(active);
@@ -201,6 +214,14 @@ public class PrinterWifiHelper {
             ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
                     .getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm != null) {
+                Network bound = cm.getBoundNetworkForProcess();
+                if (bound != null) {
+                    NetworkCapabilities bc = cm.getNetworkCapabilities(bound);
+                    if (bc != null && bc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            && !bc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        return false;
+                    }
+                }
                 Network active = cm.getActiveNetwork();
                 if (active != null) {
                     NetworkCapabilities caps = cm.getNetworkCapabilities(active);

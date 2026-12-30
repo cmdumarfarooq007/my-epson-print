@@ -89,4 +89,18 @@ public class PrinterCapabilitiesTest {
         assertTrue(s.grayscale);
         assertFalse(s.borderless);
     }
+
+    @Test
+    public void findBorderlessMediaKeyword_matchesAdvertisedSuffixOrFallsBack() {
+        PrinterCapabilities caps = new PrinterCapabilities();
+        caps.supportedMedia = Arrays.asList(
+                "iso_a4_210x297mm",
+                "na_index-4x6_4x6in",
+                "na_index-4x6_4x6in_borderless"
+        );
+        assertEquals("na_index-4x6_4x6in_borderless",
+                caps.findBorderlessMediaKeyword("na_index-4x6_4x6in"));
+        assertEquals("iso_a4_210x297mm",
+                caps.findBorderlessMediaKeyword("iso_a4_210x297mm"));
+    }
 }

@@ -30,7 +30,7 @@ public final class PaperSizeMapper {
     }
 
     private static final Pattern GENERIC_SIZE_PATTERN =
-            Pattern.compile("^[^_]+_([^_]+)_([0-9]+(?:\\.[0-9]+)?)x([0-9]+(?:\\.[0-9]+)?)(mm|in)$",
+            Pattern.compile("^[^_]+_([^_]+)_([0-9]+(?:\\.[0-9]+)?)x([0-9]+(?:\\.[0-9]+)?)(mm|in)(?:_borderless)?$",
                     Pattern.CASE_INSENSITIVE);
 
     private static final Map<String, PaperOption> KNOWN = new LinkedHashMap<>();

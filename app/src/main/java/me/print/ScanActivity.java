@@ -81,8 +81,12 @@ public class ScanActivity extends AppCompatActivity {
     private String lastScanMime = "image/jpeg";
     private boolean pendingAutoScan = false;
     private boolean cropping = false;
+    private final java.util.concurrent.atomic.AtomicBoolean scanCancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection> activeScanConn = new java.util.concurrent.atomic.AtomicReference<>(null);
+    private TextView btnCancelScan;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService scanCancelExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final ActivityResultLauncher<Intent> scanSettingsLauncher =
@@ -119,6 +123,7 @@ public class ScanActivity extends AppCompatActivity {
         btnCropScan = findViewById(R.id.btnCropScan);
         btnAdjustScan = findViewById(R.id.btnAdjustScan);
         btnStartScan = findViewById(R.id.btnStartScan);
+        btnCancelScan = findViewById(R.id.btnCancelScan);
 
         updateScanPrinterBadge();
         txtScanPrinterBadge.setOnClickListener(v ->
@@ -151,7 +156,13 @@ public class ScanActivity extends AppCompatActivity {
         findViewById(R.id.btnScanSettings).setOnClickListener(v ->
                 scanSettingsLauncher.launch(new Intent(this, ScanSettingsActivity.class)));
 
-        btnStartScan.setOnClickListener(v -> startScan());
+        btnStartScan.setOnClickListener(v -> startScan(false));
+        btnCancelScan.setOnClickListener(v -> {
+            if (!scanCancelled.compareAndSet(false, true)) return;
+            btnCancelScan.setEnabled(false);
+            txtScanStatus.setText("Cancelling scan...");
+            scanCancelExecutor.execute(() -> EsclClient.abortConnection(activeScanConn));
+        });
         btnSaveScan.setOnClickListener(v -> showSaveDialog());
         btnShareScan.setOnClickListener(v -> shareLastScan());
         btnPrintScan.setOnClickListener(v -> printLastScan());
@@ -162,9 +173,13 @@ public class ScanActivity extends AppCompatActivity {
         findViewById(R.id.btnCropCancel).setOnClickListener(v -> exitCropMode());
         findViewById(R.id.btnCropApply).setOnClickListener(v -> applyCrop());
 
+        findViewById(R.id.btnScanAddPage).setOnClickListener(v -> startScan(true));
         findViewById(R.id.btnScanPageLeft).setOnClickListener(v -> moveActivePage(-1));
         findViewById(R.id.btnScanPageRight).setOnClickListener(v -> moveActivePage(1));
         findViewById(R.id.btnScanPageDelete).setOnClickListener(v -> deleteActivePage());
+
+        me.print.ui.UiTooltips.set(findViewById(R.id.btnScanAddPage), "Scan and add another page");
+        me.print.ui.UiTooltips.set(btnCancelScan, "Cancel active scan");
 
         me.print.ui.UiTooltips.set(findViewById(R.id.btnScanBack), "Back");
         me.print.ui.UiTooltips.set(findViewById(R.id.btnScanSettings), "Scan settings & scanner selection");
@@ -239,11 +254,14 @@ public class ScanActivity extends AppCompatActivity {
     }
 
     private void renderPageStrip() {
-        if (scannedPageFiles.size() <= 1) {
+        if (scannedPageFiles.isEmpty()) {
             layoutScanPagesBar.setVisibility(View.GONE);
             return;
         }
         layoutScanPagesBar.setVisibility(View.VISIBLE);
+        boolean multi = scannedPageFiles.size() > 1;
+        findViewById(R.id.btnScanPageLeft).setVisibility(multi ? View.VISIBLE : View.GONE);
+        findViewById(R.id.btnScanPageRight).setVisibility(multi ? View.VISIBLE : View.GONE);
         layoutScanThumbs.removeAllViews();
         float d = getResources().getDisplayMetrics().density;
         int w = (int) (54 * d);
@@ -502,6 +520,10 @@ public class ScanActivity extends AppCompatActivity {
     }
 
     private void startScan() {
+        startScan(false);
+    }
+
+    private void startScan(boolean append) {
         printer = LocalPrefs.loadPrinter(this);
         if (printer == null) {
             Toast.makeText(this, "Please select a scanner first", Toast.LENGTH_SHORT).show();
@@ -514,7 +536,11 @@ public class ScanActivity extends AppCompatActivity {
         }
 
         exitCropMode();
+        scanCancelled.set(false);
+        activeScanConn.set(null);
         btnStartScan.setEnabled(false);
+        btnCancelScan.setEnabled(true);
+        setActionIconsEnabled(false);
         layoutScanProgress.setVisibility(View.VISIBLE);
         scanProgressBar.setProgress(5);
         txtScanStatus.setText("5% · Connecting to " + printer.getDisplayModel() + "...");
@@ -528,119 +554,124 @@ public class ScanActivity extends AppCompatActivity {
                 : (scanSettings.dpiIdx == 2 ? 600 : 150);
         opts.duplex = scanSettings.sourceIdx == 1 && scanSettings.duplex;
         boolean asPdf = scanSettings.formatIdx == 1;
-        opts.format = asPdf ? "application/pdf" : "image/jpeg";
+        // Request image/jpeg so multi-page editing (rotate/crop/adjust/append/reorder) always works;
+        // PDF export happens seamlessly on Save/Share/Print. (If scanner only returns PDF, all pages are rasterized.)
+        opts.format = "image/jpeg";
 
         executor.execute(() -> {
             try {
                 List<byte[]> pages = EsclClient.scanAllPages(printer, opts, (pct, stage) ->
                         mainHandler.post(() -> {
+                            if (scanCancelled.get()) return;
                             scanProgressBar.setProgress(pct);
                             txtScanStatus.setText(pct + "% · " + stage);
-                        }));
+                        }), scanCancelled, activeScanConn);
                 LocalPrefs.updatePrinterMetadata(this, printer);
 
                 File dir = new File(getCacheDir(), "scans");
                 if (!dir.exists()) dir.mkdirs();
                 String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
 
-                byte[] firstPage = pages.get(0);
-                boolean firstIsPdf = firstPage.length >= 4
-                        && firstPage[0] == 0x25 && firstPage[1] == 0x50
-                        && firstPage[2] == 0x44 && firstPage[3] == 0x46;
-
-                if (firstIsPdf) {
-                    // Scanner returned native PDF: save directly and render page 1 preview
-                    File out = new File(dir, "scan_" + ts + ".pdf");
-                    try (FileOutputStream fos = new FileOutputStream(out)) {
-                        fos.write(firstPage);
-                    }
-                    lastScanFile = out;
-                    lastScanMime = "application/pdf";
-                    Bitmap preview = null;
-                    int pdfPages = 1;
-                    try {
-                        ParcelFileDescriptor pfd = ParcelFileDescriptor.open(out, ParcelFileDescriptor.MODE_READ_ONLY);
-                        PdfRenderer renderer = new PdfRenderer(pfd);
-                        pdfPages = renderer.getPageCount();
-                        if (pdfPages > 0) {
-                            PdfRenderer.Page page = renderer.openPage(0);
-                            preview = Bitmap.createBitmap(
-                                    Math.max(1, page.getWidth() * 2),
-                                    Math.max(1, page.getHeight() * 2),
-                                    Bitmap.Config.ARGB_8888);
-                            preview.eraseColor(Color.WHITE);
-                            page.render(preview, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                            page.close();
+                // Convert all returned pages (JPEG or native PDF, including multi-page ADF PDFs)
+                // into disk-backed JPEGs so zero pages are ever silently dropped and editing works consistently.
+                List<File> savedFiles = new ArrayList<>();
+                List<Bitmap> thumbs = new ArrayList<>();
+                int outPageNum = 0;
+                for (int i = 0; i < pages.size(); i++) {
+                    byte[] raw = pages.get(i);
+                    boolean isPdfBytes = raw.length >= 4
+                            && raw[0] == 0x25 && raw[1] == 0x50
+                            && raw[2] == 0x44 && raw[3] == 0x46;
+                    if (isPdfBytes) {
+                        File tmpPdf = new File(dir, "scan_tmp_" + ts + "_" + i + ".pdf");
+                        try (FileOutputStream fos = new FileOutputStream(tmpPdf)) {
+                            fos.write(raw);
                         }
-                        renderer.close();
-                        pfd.close();
-                    } catch (Exception ignored) {}
-
-                    final Bitmap finalPreview = preview;
-                    final int finalPages = pdfPages;
-                    mainHandler.post(() -> {
-                        clearPageFiles();
-                        btnStartScan.setEnabled(true);
-                        scanProgressBar.setProgress(100);
-                        txtScanStatus.setText("100% · Done (" + finalPages + (finalPages == 1 ? " page)" : " pages)"));
-                        if (finalPreview != null) {
-                            lastScanBitmap = finalPreview;
-                            txtScanPrompt.setVisibility(View.GONE);
-                            imgScanned.setVisibility(View.VISIBLE);
-                            imgScanned.setImageBitmap(finalPreview);
+                        try {
+                            ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmpPdf, ParcelFileDescriptor.MODE_READ_ONLY);
+                            PdfRenderer renderer = new PdfRenderer(pfd);
+                            for (int pIdx = 0; pIdx < renderer.getPageCount(); pIdx++) {
+                                PdfRenderer.Page pg = renderer.openPage(pIdx);
+                                Bitmap bmp = Bitmap.createBitmap(
+                                        Math.max(1, pg.getWidth() * 2),
+                                        Math.max(1, pg.getHeight() * 2),
+                                        Bitmap.Config.ARGB_8888);
+                                bmp.eraseColor(Color.WHITE);
+                                pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                                pg.close();
+                                outPageNum++;
+                                File pf = new File(dir, "scan_" + ts + "_p" + outPageNum + ".jpg");
+                                try (FileOutputStream fos = new FileOutputStream(pf)) {
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos);
+                                }
+                                savedFiles.add(pf);
+                                thumbs.add(makeThumb(bmp));
+                                bmp.recycle();
+                            }
+                            renderer.close();
+                            pfd.close();
+                        } finally {
+                            //noinspection ResultOfMethodCallIgnored
+                            tmpPdf.delete();
                         }
-                        setActionIconsEnabled(true);
-                        mainHandler.postDelayed(() -> {
-                            if (!isFinishing()) layoutScanProgress.setVisibility(View.GONE);
-                        }, 1800);
-                    });
-                } else {
-                    // Disk-backed JPEG pages so user can rotate, crop, adjust, reorder, and delete before exporting
-                    List<File> savedFiles = new ArrayList<>();
-                    List<Bitmap> thumbs = new ArrayList<>();
-                    for (int i = 0; i < pages.size(); i++) {
-                        File pf = new File(dir, "scan_" + ts + "_p" + (i + 1) + ".jpg");
+                    } else {
+                        outPageNum++;
+                        File pf = new File(dir, "scan_" + ts + "_p" + outPageNum + ".jpg");
                         try (FileOutputStream fos = new FileOutputStream(pf)) {
-                            fos.write(pages.get(i));
+                            fos.write(raw);
                         }
                         savedFiles.add(pf);
                         Bitmap tb = BitmapFactory.decodeFile(pf.getAbsolutePath());
                         thumbs.add(makeThumb(tb));
                         if (tb != null) tb.recycle();
                     }
-                    Bitmap firstPreview = BitmapFactory.decodeFile(savedFiles.get(0).getAbsolutePath());
-                    lastScanFile = null;
-                    lastScanMime = (asPdf || pages.size() > 1) ? "application/pdf" : "image/jpeg";
-
-                    mainHandler.post(() -> {
-                        clearPageFiles();
-                        scannedPageFiles.addAll(savedFiles);
-                        pageThumbs.addAll(thumbs);
-                        activePageIdx = 0;
-                        btnStartScan.setEnabled(true);
-                        scanProgressBar.setProgress(100);
-                        txtScanStatus.setText("100% · Done (" + savedFiles.size()
-                                + (savedFiles.size() == 1 ? " page)" : " pages)"));
-                        if (firstPreview != null) {
-                            lastScanBitmap = firstPreview;
-                            txtScanPrompt.setVisibility(View.GONE);
-                            imgScanned.setVisibility(View.VISIBLE);
-                            imgScanned.setImageBitmap(firstPreview);
-                        }
-                        renderPageStrip();
-                        setActionIconsEnabled(true);
-                        mainHandler.postDelayed(() -> {
-                            if (!isFinishing()) layoutScanProgress.setVisibility(View.GONE);
-                        }, 1800);
-                    });
                 }
+                if (savedFiles.isEmpty()) {
+                    throw new java.io.IOException("No pages could be decoded from scanner output.");
+                }
+                Bitmap newPreview = BitmapFactory.decodeFile(savedFiles.get(0).getAbsolutePath());
+                lastScanFile = null;
+
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (!append) clearPageFiles();
+                    int firstNewIdx = scannedPageFiles.size();
+                    scannedPageFiles.addAll(savedFiles);
+                    pageThumbs.addAll(thumbs);
+                    activePageIdx = firstNewIdx;
+                    lastScanMime = (asPdf || scannedPageFiles.size() > 1) ? "application/pdf" : "image/jpeg";
+                    btnStartScan.setEnabled(true);
+                    btnCancelScan.setEnabled(false);
+                    scanProgressBar.setProgress(100);
+                    int total = scannedPageFiles.size();
+                    txtScanStatus.setText("100% · Done (" + total + (total == 1 ? " page)" : " pages)"));
+                    if (newPreview != null) {
+                        lastScanBitmap = newPreview;
+                        txtScanPrompt.setVisibility(View.GONE);
+                        imgScanned.setVisibility(View.VISIBLE);
+                        imgScanned.setImageBitmap(newPreview);
+                    }
+                    renderPageStrip();
+                    setActionIconsEnabled(true);
+                    mainHandler.postDelayed(() -> {
+                        if (!isFinishing()) layoutScanProgress.setVisibility(View.GONE);
+                    }, 1800);
+                });
             } catch (Exception e) {
                 mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     btnStartScan.setEnabled(true);
+                    btnCancelScan.setEnabled(false);
                     layoutScanProgress.setVisibility(View.GONE);
-                    me.print.ui.FriendlyError.show(this,
-                            e.getMessage() != null ? e.getMessage() : "Scan error",
-                            "Retry", this::startScan);
+                    boolean hasExisting = !scannedPageFiles.isEmpty() || (lastScanFile != null && lastScanFile.exists());
+                    setActionIconsEnabled(hasExisting);
+                    if (scanCancelled.get() || e instanceof EsclClient.ScanCancelledException) {
+                        Toast.makeText(this, "Scan canceled", Toast.LENGTH_SHORT).show();
+                    } else {
+                        me.print.ui.FriendlyError.show(this,
+                                e.getMessage() != null ? e.getMessage() : "Scan error",
+                                "Retry", () -> startScan(append));
+                    }
                 });
             }
         });
@@ -858,5 +889,6 @@ public class ScanActivity extends AppCompatActivity {
         clearPageFiles();
         lastScanBitmap = null;
         executor.shutdownNow();
+        scanCancelExecutor.shutdownNow();
     }
 }

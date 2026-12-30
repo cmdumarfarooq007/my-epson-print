@@ -93,8 +93,8 @@ public class PrintActivity extends AppCompatActivity {
     private static final String[] PAPER_SOURCE_IPP = new String[]{"auto", "main", "rear"};
 
     private final ActivityResultLauncher<String[]> addPhotoPicker =
-            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
-                if (uri != null) addExtraPhoto(uri);
+            registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), uris -> {
+                if (uris != null && !uris.isEmpty()) addExtraPhotos(uris);
             });
 
     private final ActivityResultLauncher<Intent> settingsLauncher =
@@ -271,6 +271,14 @@ public class PrintActivity extends AppCompatActivity {
                     fileUri = Uri.fromFile(restored);
                 }
             }
+            String officePath = savedInstanceState.getString("state_office_pdf_path", null);
+            if (officePath != null) {
+                File restored = new File(officePath);
+                if (restored.exists()) {
+                    tempOfficePdf = restored;
+                    fileUri = Uri.fromFile(restored);
+                }
+            }
         }
         updatePaperBadge();
         loadPreview();
@@ -415,24 +423,76 @@ public class PrintActivity extends AppCompatActivity {
                 });
     }
 
-    private void addExtraPhoto(Uri uri) {
+    private RectF computeItemRectOnPage(PhotoItem item, int bmpW, int bmpH,
+                                        int pageW, int pageH, boolean borderless) {
+        if (bmpW <= 0 || bmpH <= 0) return new RectF(0, 0, pageW, pageH);
+        // If item was never custom-placed, fit cleanly inside margins (or bleed edge if borderless)
+        if (item == null || (Math.abs(item.centerXNorm - 0.5f) < 0.001f
+                && Math.abs(item.centerYNorm - 0.5f) < 0.001f
+                && Math.abs(item.widthFrac - 0.9f) < 0.001f)) {
+            float margin = borderless ? 0f : 24f;
+            float availW = pageW - margin * 2f;
+            float availH = pageH - margin * 2f;
+            float sc = borderless
+                    ? Math.max(availW / bmpW, availH / bmpH)
+                    : Math.min(availW / bmpW, availH / bmpH);
+            float dw = bmpW * sc;
+            float dh = bmpH * sc;
+            return new RectF((pageW - dw) / 2f, (pageH - dh) / 2f,
+                    (pageW + dw) / 2f, (pageH + dh) / 2f);
+        }
+        float drawW = item.widthFrac * pageW;
+        float drawH = drawW * ((float) bmpH / bmpW);
+        float cx = item.centerXNorm * pageW;
+        float cy = item.centerYNorm * pageH;
+        return new RectF(cx - drawW / 2f, cy - drawH / 2f, cx + drawW / 2f, cy + drawH / 2f);
+    }
+
+    private void addExtraPhotos(List<Uri> uris) {
+        saveCurrentCanvasTransform();
+        final List<Uri> safeUris = new ArrayList<>();
+        for (Uri u : uris) {
+            if (u != null) safeUris.add(u);
+        }
+        if (safeUris.isEmpty()) return;
         executor.execute(() -> {
-            try {
+            List<PhotoItem> newItems = new ArrayList<>();
+            List<Bitmap> newThumbs = new ArrayList<>();
+            String lastErr = null;
+            for (Uri uri : safeUris) {
                 try {
-                    getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                } catch (Exception ignored) {}
-                Bitmap thumb = PrintHelper.decodeBitmap(this, uri, 200);
-                photoItems.add(new PhotoItem(uri.toString(), 0, 1));
-                thumbCache.add(thumb);
-                activePhotoIdx = photoItems.size() - 1;
-                mainHandler.post(() -> {
+                    try {
+                        getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } catch (Exception ignored) {}
+                    Bitmap thumb = PrintHelper.decodeBitmap(this, uri, 200);
+                    newItems.add(new PhotoItem(uri.toString(), 0, 1));
+                    newThumbs.add(thumb);
+                } catch (Exception e) {
+                    lastErr = e.getMessage();
+                }
+            }
+            final String err = lastErr;
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    for (Bitmap b : newThumbs) if (b != null && !b.isRecycled()) b.recycle();
+                    return;
+                }
+                if (!newItems.isEmpty()) {
+                    photoItems.addAll(newItems);
+                    thumbCache.addAll(newThumbs);
+                    activePhotoIdx = photoItems.size() - 1;
+                    PhotoItem target = photoItems.get(activePhotoIdx);
+                    hasRestoredCanvasPlacement = true;
+                    restoredCx = target.centerXNorm;
+                    restoredCy = target.centerYNorm;
+                    restoredWf = target.widthFrac;
                     updatePaperBadge();
                     refreshPhotoCanvas();
                     renderFilmstrip();
-                });
-            } catch (Exception e) {
-                mainHandler.post(() -> Toast.makeText(this, "Could not load photo: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-            }
+                } else if (err != null) {
+                    Toast.makeText(this, "Could not load photo: " + err, Toast.LENGTH_SHORT).show();
+                }
+            });
         });
     }
 
@@ -793,15 +853,10 @@ public class PrintActivity extends AppCompatActivity {
                 PhotoItem item = photoItems.get(i);
                 Bitmap orig = decodePhotoAt(i, 2200);
                 Bitmap eff = PrintHelper.applyPhotoEffects(orig, settings.autoCorrect, settings.sharpness, settings.printDate);
-                float margin = settings.borderless ? 0f : 24f;
-                float availW = sz[0] - margin * 2f;
-                float availH = sz[1] - margin * 2f;
-                float sc = Math.min(availW / eff.getWidth(), availH / eff.getHeight());
-                float dw = eff.getWidth() * sc;
-                float dh = eff.getHeight() * sc;
-                RectF dst = new RectF((sz[0] - dw) / 2f, (sz[1] - dh) / 2f, (sz[0] + dw) / 2f, (sz[1] + dh) / 2f);
+                RectF dst = computeItemRectOnPage(item, eff.getWidth(), eff.getHeight(), sz[0], sz[1], settings.borderless);
                 byte[] jpg = PrintHelper.renderBitmapToJpegPlaced(eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale);
-                for (int c = 0; c < item.copies; c++) jpgs.add(jpg);
+                int count = Math.max(1, item.copies) * Math.max(1, copies);
+                for (int c = 0; c < count; c++) jpgs.add(jpg);
                 if (eff != orig) orig.recycle();
                 eff.recycle();
             }
@@ -1060,6 +1115,7 @@ public class PrintActivity extends AppCompatActivity {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AtomicBoolean cancelAttempted = new AtomicBoolean(false);
         final AtomicBoolean cancelConfirmed = new AtomicBoolean(false);
+        final java.util.concurrent.CountDownLatch cancelDoneLatch = new java.util.concurrent.CountDownLatch(1);
         final AtomicReference<HttpURLConnection> activeConn = new AtomicReference<>(null);
         final int[] activeJobId = new int[]{-1};
         final String[] activeJobUri = new String[]{""};
@@ -1072,33 +1128,37 @@ public class PrintActivity extends AppCompatActivity {
 
         // Sends Cancel-Job + polls Get-Job-Attributes every 500 ms for up to 5 s (blocking helper)
         final java.util.function.BiFunction<Integer, String, Boolean> cancelAndConfirm = (jid, juri) -> {
-            boolean hasUri = juri != null && !juri.trim().isEmpty();
-            if (jid <= 0 && !hasUri) return false;
-            cancelAttempted.set(true);
-            IppClient.CancelResult cr = IppClient.cancelJobWithResult(targetPrinter, jid, hasUri ? juri.trim() : null);
-            boolean accepted = cr.accepted;
-            if (jid > 0) {
-                for (int i = 0; i < 10; i++) {
-                    int st = IppClient.getJobState(targetPrinter, jid);
-                    if (st == IppClient.JOB_STATE_CANCELED || st == IppClient.JOB_STATE_ABORTED) {
-                        cancelConfirmed.set(true);
-                        return true;
+            try {
+                boolean hasUri = juri != null && !juri.trim().isEmpty();
+                if (jid <= 0 && !hasUri) return false;
+                cancelAttempted.set(true);
+                IppClient.CancelResult cr = IppClient.cancelJobWithResult(targetPrinter, jid, hasUri ? juri.trim() : null);
+                boolean accepted = cr.accepted;
+                if (jid > 0) {
+                    for (int i = 0; i < 10; i++) {
+                        int st = IppClient.getJobState(targetPrinter, jid);
+                        if (st == IppClient.JOB_STATE_CANCELED || st == IppClient.JOB_STATE_ABORTED) {
+                            cancelConfirmed.set(true);
+                            return true;
+                        }
+                        if (st == IppClient.JOB_STATE_COMPLETED) {
+                            cancelConfirmed.set(false);
+                            return false;
+                        }
+                        if (st == -1) {
+                            // Printer stopped returning job attributes; trust Cancel-Job acceptance
+                            break;
+                        }
+                        try { Thread.sleep(500); } catch (InterruptedException ignored) { break; }
                     }
-                    if (st == IppClient.JOB_STATE_COMPLETED) {
-                        cancelConfirmed.set(false);
-                        return false;
-                    }
-                    if (st == -1) {
-                        // Printer stopped returning job attributes; trust Cancel-Job acceptance
-                        break;
-                    }
-                    try { Thread.sleep(500); } catch (InterruptedException ignored) { break; }
                 }
+                if (accepted) {
+                    cancelConfirmed.set(true);
+                }
+                return accepted;
+            } finally {
+                cancelDoneLatch.countDown();
             }
-            if (accepted) {
-                cancelConfirmed.set(true);
-            }
-            return accepted;
         };
 
         final java.util.function.Consumer<IppClient.PrintResult> recordAndCancelIfNeeded = r -> {
@@ -1181,6 +1241,7 @@ public class PrintActivity extends AppCompatActivity {
         opts.quality = settings.qualityIdx == 0 ? 3 : (settings.qualityIdx == 2 ? 5 : 4);
         opts.mediaType = MEDIA_TYPE_IPP[settings.mediaTypeIdx];
         opts.mediaSource = PAPER_SOURCE_IPP[settings.paperSourceIdx];
+        opts.borderless = settings.borderless;
 
         executor.execute(() -> {
             try {
@@ -1192,6 +1253,9 @@ public class PrintActivity extends AppCompatActivity {
 
                 me.print.model.PrinterCapabilities cachedCaps =
                         LocalPrefs.loadCapabilities(this, targetPrinter.getUniqueKey());
+                if (opts.borderless && cachedCaps != null) {
+                    opts.media = cachedCaps.findBorderlessMediaKeyword(opts.media);
+                }
                 boolean useCreateJob = cachedCaps != null && cachedCaps.supportsCreateJobAndSendDocument();
 
                 if (!isPdf && photosPerPage > 1 && photoItems.size() > 1) {
@@ -1212,6 +1276,7 @@ public class PrintActivity extends AppCompatActivity {
                         cjOpts.quality = opts.quality;
                         cjOpts.mediaType = opts.mediaType;
                         cjOpts.mediaSource = opts.mediaSource;
+                        cjOpts.borderless = opts.borderless;
                         IppClient.PrintResult cj = IppClient.createJob(targetPrinter, cjOpts);
                         if (cj.ok && cj.jobId > 0) {
                             containerJobId = cj.jobId;
@@ -1261,7 +1326,8 @@ public class PrintActivity extends AppCompatActivity {
                     // Print EACH selected image on its OWN separate page with its own copy count
                     saveCurrentCanvasTransform();
                     res = new IppClient.PrintResult();
-                    int totalPagesToSend = PhotoItem.totalCopies(photoItems);
+                    int globalCopies = Math.max(1, copies);
+                    int totalPagesToSend = PhotoItem.totalCopies(photoItems) * globalCopies;
                     jobPageCount = totalPagesToSend;
                     pollBasePct = 90;
                     int[] sz = printCanvas.getPageSizePts();
@@ -1276,6 +1342,7 @@ public class PrintActivity extends AppCompatActivity {
                         cjOpts.quality = opts.quality;
                         cjOpts.mediaType = opts.mediaType;
                         cjOpts.mediaSource = opts.mediaSource;
+                        cjOpts.borderless = opts.borderless;
                         IppClient.PrintResult cj = IppClient.createJob(targetPrinter, cjOpts);
                         if (cj.ok && cj.jobId > 0) {
                             containerJobId = cj.jobId;
@@ -1288,20 +1355,14 @@ public class PrintActivity extends AppCompatActivity {
                         Bitmap orig = decodePhotoAt(i, 2200);
                         Bitmap eff = PrintHelper.applyPhotoEffects(
                                 orig, settings.autoCorrect, settings.sharpness, settings.printDate);
-                        float margin = settings.borderless ? 0f : 24f;
-                        float availW = sz[0] - margin * 2f;
-                        float availH = sz[1] - margin * 2f;
-                        float sc = Math.min(availW / eff.getWidth(), availH / eff.getHeight());
-                        float dw = eff.getWidth() * sc;
-                        float dh = eff.getHeight() * sc;
-                        RectF dst = new RectF((sz[0] - dw) / 2f, (sz[1] - dh) / 2f,
-                                (sz[0] + dw) / 2f, (sz[1] + dh) / 2f);
+                        RectF dst = computeItemRectOnPage(item, eff.getWidth(), eff.getHeight(), sz[0], sz[1], settings.borderless);
                         byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(
                                 eff, sz[0], sz[1], dst, settings.borderless, settings.grayscale);
                         if (eff != orig) orig.recycle();
                         eff.recycle();
 
-                        for (int c = 0; c < item.copies && !cancelled.get(); c++) {
+                        int itemCopyTotal = Math.max(1, item.copies) * globalCopies;
+                        for (int c = 0; c < itemCopyTotal && !cancelled.get(); c++) {
                             final int cur = sentIdx + 1;
                             final int itemIdx = sentIdx;
                             currentTotalHeader[0] = "Total · Page " + cur + " of " + totalPagesToSend;
@@ -1319,6 +1380,10 @@ public class PrintActivity extends AppCompatActivity {
                                         "image/jpeg", sentIdx == totalPagesToSend - 1, photoUp, cancelled, activeConn);
                             } else {
                                 res = IppClient.printJob(targetPrinter, jpegBytes, opts, photoUp, cancelled, activeConn, onJobAccepted);
+                            }
+                            if (containerJobId > 0 && !res.ok && !cancelled.get()) {
+                                final int staleId = containerJobId;
+                                try { cancelExecutor.execute(() -> IppClient.cancelJob(targetPrinter, staleId)); } catch (Exception ignored) {}
                             }
                             recordAndCancelIfNeeded.accept(res);
                             if (!res.ok || cancelled.get()) break;
@@ -1389,8 +1454,12 @@ public class PrintActivity extends AppCompatActivity {
                         // Try TRUE multi-page hardware DUPLEX via image/pwg-raster (PWG 5102.4)!
                         boolean duplex = settings.duplexIdx != 0;
                         boolean tumble = settings.duplexIdx == 2;
+                        me.print.print.PaperSizeMapper.PaperOption pwgPaper =
+                                me.print.print.PaperSizeMapper.resolveOption(opts.media, settings.paper);
+                        String sheetBack = cachedCaps != null ? cachedCaps.pwgSheetBack : "";
                         File pwgFile = me.print.print.PwgRasterEncoder.encodePdfPagesToFile(
                                 this, pdfBytes, selectedPages, 150, settings.grayscale, duplex, tumble,
+                                pwgPaper.widthPts, pwgPaper.heightPts, sheetBack,
                                 (cur, tot) -> {
                                     currentTotalHeader[0] = tot > 1
                                             ? ("Total · Page " + cur + " of " + tot)
@@ -1564,20 +1633,9 @@ public class PrintActivity extends AppCompatActivity {
                         mainHandler.post(() -> txtStage.setText("Cancelling..."));
                         if (cancelAttempted.compareAndSet(false, true)) {
                             cancelAndConfirm.apply(jid, hasUri ? juri : null);
-                        } else if (jid > 0) {
-                            for (int i = 0; i < 10; i++) {
-                                int st = IppClient.getJobState(targetPrinter, jid);
-                                if (st == IppClient.JOB_STATE_CANCELED || st == IppClient.JOB_STATE_ABORTED) {
-                                    cancelConfirmed.set(true);
-                                    break;
-                                }
-                                if (st == IppClient.JOB_STATE_COMPLETED) {
-                                    cancelConfirmed.set(false);
-                                    break;
-                                }
-                                if (st == -1) break;
-                                try { Thread.sleep(500); } catch (InterruptedException ignored) { break; }
-                            }
+                        } else {
+                            try { cancelDoneLatch.await(7, java.util.concurrent.TimeUnit.SECONDS); }
+                            catch (InterruptedException ignored) {}
                         }
                     }
                 }
@@ -1621,7 +1679,13 @@ public class PrintActivity extends AppCompatActivity {
                         try { progressDlg.dismiss(); } catch (Exception ignored) {}
                     }
                     activeProgressDlg = null;
-                    setStatusText("✗ Error: " + e.getMessage());
+                    if (cancelled.get() || e instanceof me.print.print.PwgRasterEncoder.EncodingCancelledException) {
+                        String msg = "Print job canceled";
+                        setStatusText(msg);
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                    } else {
+                        setStatusText("✗ Error: " + e.getMessage());
+                    }
                 });
             }
         });

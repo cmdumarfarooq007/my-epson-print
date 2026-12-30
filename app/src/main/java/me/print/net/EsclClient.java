@@ -12,6 +12,8 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import me.print.model.PrinterInfo;
 
 /**
@@ -166,10 +168,33 @@ public class EsclClient {
         return scanAllPages(printer, opts, null);
     }
 
+    public static class ScanCancelledException extends IOException {
+        public ScanCancelledException() {
+            super("Scan canceled by user");
+        }
+    }
+
+    public static void abortConnection(AtomicReference<HttpURLConnection> ref) {
+        if (ref == null) return;
+        HttpURLConnection conn = ref.getAndSet(null);
+        if (conn != null) {
+            try { conn.disconnect(); } catch (Exception ignored) {}
+        }
+    }
+
     public static List<byte[]> scanAllPages(PrinterInfo printer, ScanOptions opts, ScanProgress progress) throws IOException {
+        return scanAllPages(printer, opts, progress, null, null);
+    }
+
+    public static List<byte[]> scanAllPages(PrinterInfo printer, ScanOptions opts, ScanProgress progress,
+                                            AtomicBoolean cancelled,
+                                            AtomicReference<HttpURLConnection> activeConn) throws IOException {
         try {
-            return scanAllPagesDirect(printer, opts, true, progress);
+            return scanAllPagesDirect(printer, opts, true, progress, cancelled, activeConn);
+        } catch (ScanCancelledException sce) {
+            throw sce;
         } catch (IOException err) {
+            if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
             String msg = err.getMessage() == null ? "" : err.getMessage();
             boolean shouldReprobe = (err instanceof java.net.ConnectException)
                     || (err instanceof java.net.SocketTimeoutException)
@@ -177,22 +202,27 @@ public class EsclClient {
             if (!shouldReprobe) throw err;
             if (progress != null) progress.onProgress(10, "Finding scanner endpoint...");
             ScanCapabilities caps = getCapabilities(printer);
+            if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
             if (caps.available) {
                 printer.esclPort = caps.workingPort;
                 printer.esclUseTls = caps.workingTls;
-                return scanAllPagesDirect(printer, opts, false, progress);
+                return scanAllPagesDirect(printer, opts, false, progress, cancelled, activeConn);
             }
             throw err;
         }
     }
 
     private static List<byte[]> scanAllPagesDirect(PrinterInfo printer, ScanOptions opts,
-                                                   boolean allowUpgrade, ScanProgress progress) throws IOException {
+                                                   boolean allowUpgrade, ScanProgress progress,
+                                                   AtomicBoolean cancelled,
+                                                   AtomicReference<HttpURLConnection> activeConn) throws IOException {
+        if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
         if (progress != null) progress.onProgress(15, "Starting scan job...");
         String base = printer.getEsclBaseUrl();
 
         // Read scanner capabilities once (skip re-probe after HTTP 426 TLS upgrade so HTTPS isn't overwritten back to HTTP)
         ScanCapabilities caps = allowUpgrade ? getCapabilities(printer) : new ScanCapabilities();
+        if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
         if (allowUpgrade && caps.available) {
             printer.esclPort = caps.workingPort;
             printer.esclUseTls = caps.workingTls;
@@ -228,11 +258,13 @@ public class EsclClient {
         int code = 0;
         String location = null;
         for (int attempt = 0; attempt < payloads.length; attempt++) {
+            if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
             if (attempt == 1) {
                 if (progress != null) progress.onProgress(18, "Clearing stale scan session...");
                 clearStaleJobs(printer, base);
             }
-            pr = postScanJob(base + "/ScanJobs", payloads[attempt], printer.getUniqueKey());
+            pr = postScanJob(base + "/ScanJobs", payloads[attempt], printer.getUniqueKey(), activeConn);
+            if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
             code = pr.code;
             location = pr.location;
             if (code == 201 || code == 200 || code == 426) break;
@@ -243,11 +275,12 @@ public class EsclClient {
         if (allowUpgrade && code == 426 && !printer.esclUseTls) {
             printer.esclUseTls = true;
             try {
-                return scanAllPagesDirect(printer, opts, false, progress);
+                return scanAllPagesDirect(printer, opts, false, progress, cancelled, activeConn);
             } catch (IOException samePortErr) {
+                if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
                 if (printer.esclPort != 443) {
                     printer.esclPort = 443;
-                    return scanAllPagesDirect(printer, opts, false, progress);
+                    return scanAllPagesDirect(printer, opts, false, progress, cancelled, activeConn);
                 }
                 throw samePortErr;
             }
@@ -290,10 +323,12 @@ public class EsclClient {
 
         try {
             for (int p = 0; p < maxPages; p++) {
+                if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
                 if (progress != null) {
                     progress.onProgress(Math.min(90, 30 + p * 15), "Scanning page " + (p + 1) + "...");
                 }
-                byte[] pageBytes = fetchNextDocument(docUrl, printer.getUniqueKey(), p == 0, progress);
+                byte[] pageBytes = fetchNextDocument(docUrl, printer.getUniqueKey(), p == 0, progress, cancelled, activeConn);
+                if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
                 if (pageBytes == null) break;
                 pages.add(pageBytes);
             }
@@ -314,13 +349,15 @@ public class EsclClient {
         String body;
     }
 
-    private static PostResult postScanJob(String urlStr, String xml, String pinKey) throws IOException {
+    private static PostResult postScanJob(String urlStr, String xml, String pinKey,
+                                          AtomicReference<HttpURLConnection> activeConn) throws IOException {
         PostResult pr = new PostResult();
         HttpURLConnection conn = null;
         OutputStream os = null;
         InputStream is = null;
         try {
             conn = LanHttp.openConnection(urlStr, pinKey);
+            if (activeConn != null) activeConn.set(conn);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
@@ -347,6 +384,7 @@ public class EsclClient {
             }
             return pr;
         } finally {
+            if (activeConn != null) activeConn.compareAndSet(conn, null);
             if (is != null) { try { is.close(); } catch (Exception ignored) {} }
             if (os != null) { try { os.close(); } catch (Exception ignored) {} }
             if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
@@ -433,13 +471,17 @@ public class EsclClient {
         }
     }
 
-    private static byte[] fetchNextDocument(String docUrl, String pinKey, boolean firstPage, ScanProgress progress) throws IOException {
+    private static byte[] fetchNextDocument(String docUrl, String pinKey, boolean firstPage,
+                                            ScanProgress progress, AtomicBoolean cancelled,
+                                            AtomicReference<HttpURLConnection> activeConn) throws IOException {
         IOException lastEx = null;
         for (int attempt = 0; attempt < 5; attempt++) {
+            if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
             HttpURLConnection get = null;
             InputStream is = null;
             try {
                 get = LanHttp.openConnection(docUrl, pinKey);
+                if (activeConn != null) activeConn.set(get);
                 get.setRequestMethod("GET");
                 get.setConnectTimeout(6000);
                 get.setReadTimeout(120000);
@@ -453,6 +495,7 @@ public class EsclClient {
                     int n;
                     long total = 0;
                     while ((n = is.read(tmp)) != -1) {
+                        if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
                         out.write(tmp, 0, n);
                         total += n;
                         if (progress != null && contentLen > 0) {
@@ -475,9 +518,13 @@ public class EsclClient {
                 } else {
                     throw new IOException("Scanner returned HTTP " + gCode + " at " + docUrl);
                 }
+            } catch (ScanCancelledException sce) {
+                throw sce;
             } catch (IOException e) {
+                if (cancelled != null && cancelled.get()) throw new ScanCancelledException();
                 lastEx = e;
             } finally {
+                if (activeConn != null) activeConn.compareAndSet(get, null);
                 if (is != null) { try { is.close(); } catch (Exception ignored) {} }
                 if (get != null) { try { get.disconnect(); } catch (Exception ignored) {} }
             }

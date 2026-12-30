@@ -216,7 +216,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
         livePrinters.clear();
         liveStatuses.clear();
 
-        if (!PrinterWifiHelper.isWifiConnected(this)) {
+        if (!PrinterWifiHelper.isWifiEnabled(this)) {
             searching = false;
             renderPrinterCards();
             return;
@@ -229,7 +229,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
             PrinterWifiHelper.startWifiScan(this);
         }
         renderPrinterCards();
-        if (discovery != null) {
+        if (discovery != null && PrinterWifiHelper.isWifiConnected(this)) {
             discovery.start(5000, new PrinterDiscovery.Callback() {
                 @Override
                 public void onUpdate(List<PrinterInfo> printers) {
@@ -371,14 +371,16 @@ public class PrintSettingsActivity extends AppCompatActivity {
     }
 
     private void renderPrinterCards() {
-        boolean wifiOn = PrinterWifiHelper.isWifiConnected(this);
+        boolean wifiEnabled = PrinterWifiHelper.isWifiEnabled(this);
+        boolean wifiConnected = PrinterWifiHelper.isWifiConnected(this);
         me.print.ui.DynamicPrinterCardsHelper.render(
                 this,
                 cardsContainer,
                 livePrinters,
                 printer,
                 liveStatuses,
-                wifiOn,
+                wifiEnabled,
+                wifiConnected,
                 searching,
                 new me.print.ui.DynamicPrinterCardsHelper.Callbacks() {
                     @Override

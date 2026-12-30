@@ -82,4 +82,13 @@ public class PaperSizeMapperTest {
         assertEquals(3, fallback.size());
         assertEquals("iso_a4_210x297mm", fallback.get(0).keyword);
     }
+
+    @Test
+    public void mapsBorderlessSuffixKeyword() {
+        PaperSizeMapper.PaperOption bl = PaperSizeMapper.mapKeyword("na_index-4x6_4x6in_borderless");
+        assertNotNull(bl);
+        assertEquals(288, bl.widthPts);
+        assertEquals(432, bl.heightPts);
+        assertEquals("na_index-4x6_4x6in_borderless", bl.keyword);
+    }
 }

@@ -62,8 +62,25 @@ public class MainActivity extends AppCompatActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final ActivityResultLauncher<String[]> photoPicker =
-            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
-                if (uri != null) openPrintScreen(uri, false);
+            registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), uris -> {
+                if (uris == null || uris.isEmpty()) return;
+                if (uris.size() == 1) {
+                    openPrintScreen(uris.get(0), false);
+                } else {
+                    for (Uri u : uris) {
+                        try {
+                            getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } catch (Exception ignored) {}
+                    }
+                    Intent i = new Intent(this, PrintActivity.class);
+                    i.setAction(Intent.ACTION_SEND_MULTIPLE);
+                    i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, new ArrayList<>(uris));
+                    i.setType("image/*");
+                    i.putExtra("isPdf", false);
+                    if (currentPrinter != null) i.putExtra("printer", currentPrinter);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(i);
+                }
             });
 
     private final ActivityResultLauncher<String[]> pdfPicker =
@@ -312,9 +329,15 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         } else {
-            // Wi-Fi radio is ON but not yet connected to a router -> keep showing nearby Wi-Fi Direct printers
-            searching = false;
+            // Wi-Fi radio is ON but not yet connected to a router -> wait briefly for Wi-Fi scan results
+            searching = true;
             renderPrinterHeader();
+            mainHandler.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed() && searching) {
+                    searching = false;
+                    renderPrinterHeader();
+                }
+            }, 5000);
         }
     }
 
@@ -435,14 +458,16 @@ public class MainActivity extends AppCompatActivity {
 
     private void renderPrinterHeader() {
         updateWifiBadge();
-        boolean wifiReady = PrinterWifiHelper.isWifiEnabled(this);
+        boolean wifiEnabled = PrinterWifiHelper.isWifiEnabled(this);
+        boolean wifiConnected = PrinterWifiHelper.isWifiConnected(this);
         DynamicPrinterCardsHelper.render(
                 this,
                 layoutDynamicPrinterArea,
                 livePrinters,
                 currentPrinter,
                 liveStatusMap,
-                wifiReady,
+                wifiEnabled,
+                wifiConnected,
                 searching,
                 new DynamicPrinterCardsHelper.Callbacks() {
                     @Override
