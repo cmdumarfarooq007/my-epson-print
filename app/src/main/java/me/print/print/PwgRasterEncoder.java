@@ -89,6 +89,15 @@ public class PwgRasterEncoder {
                                             int dpi, boolean grayscale, boolean duplex, boolean tumble,
                                             int targetWidthPts, int targetHeightPts, String sheetBack,
                                             PageProgress progress, AtomicBoolean cancelled) throws IOException {
+        return encodePdfPagesToFile(ctx, pdfBytes, pageIndices, dpi, grayscale, duplex, tumble,
+                targetWidthPts, targetHeightPts, sheetBack, 0, progress, cancelled);
+    }
+
+    public static File encodePdfPagesToFile(Context ctx, byte[] pdfBytes, List<Integer> pageIndices,
+                                            int dpi, boolean grayscale, boolean duplex, boolean tumble,
+                                            int targetWidthPts, int targetHeightPts, String sheetBack,
+                                            int density,
+                                            PageProgress progress, AtomicBoolean cancelled) throws IOException {
         File tmp = File.createTempFile("pwg_pdf_", ".pdf", ctx.getCacheDir());
         File outFile = File.createTempFile("pwg_out_", ".pwg", ctx.getCacheDir());
 
@@ -136,6 +145,10 @@ public class PwgRasterEncoder {
                     }
                     page.render(bmp, null, fit, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
                     page.close();
+
+                    if (density != 0) {
+                        PrintDensityHelper.applyToBitmapInPlace(bmp, density);
+                    }
 
                     boolean isBack = duplex && (i % 2 == 1);
                     boolean rotate180 = isBack && (

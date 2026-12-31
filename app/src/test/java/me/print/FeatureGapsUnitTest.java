@@ -343,4 +343,33 @@ public class FeatureGapsUnitTest {
         assertEquals("EPSON L6460 Series", sorted2.get(0).name);
         assertEquals("EPSON L6390 Series", sorted2.get(1).name);
     }
+
+    @Test
+    public void printDensityHelper_clampLabelsAndLutBehavior() {
+        assertEquals(-4, me.print.print.PrintDensityHelper.clamp(-9));
+        assertEquals(4, me.print.print.PrintDensityHelper.clamp(9));
+        assertEquals("±0", me.print.print.PrintDensityHelper.formatValue(0));
+        assertEquals("+3", me.print.print.PrintDensityHelper.formatValue(3));
+        assertEquals("-2", me.print.print.PrintDensityHelper.formatValue(-2));
+
+        assertEquals("Low (-2)", me.print.print.PrintDensityHelper.formatRowSummary(-2));
+        assertEquals("Standard (±0)", me.print.print.PrintDensityHelper.formatRowSummary(0));
+        assertEquals("High (+2)", me.print.print.PrintDensityHelper.formatRowSummary(2));
+        assertEquals("Manual (+4)", me.print.print.PrintDensityHelper.formatRowSummary(4));
+        assertEquals("Manual (-1)", me.print.print.PrintDensityHelper.formatRowSummary(-1));
+
+        int[] id = me.print.print.PrintDensityHelper.buildLut(0);
+        int[] light = me.print.print.PrintDensityHelper.buildLut(-3);
+        int[] dark = me.print.print.PrintDensityHelper.buildLut(3);
+        assertEquals(0, id[0]);
+        assertEquals(255, id[255]);
+        assertEquals(128, id[128]);
+        assertEquals(0, light[0]);
+        assertEquals(255, light[255]);
+        assertEquals(0, dark[0]);
+        assertEquals(255, dark[255]);
+        // Lighter raises midtone brightness; darker lowers midtone value (heavier ink)
+        assertTrue(light[128] > id[128]);
+        assertTrue(dark[128] < id[128]);
+    }
 }

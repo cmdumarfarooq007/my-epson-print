@@ -39,6 +39,7 @@ public class LocalPrefs {
     private static final String KEY_SET_PRINT_DATE = "set_print_date";
     private static final String KEY_SET_AUTO_CORRECT = "set_auto_correct";
     private static final String KEY_SET_SHARPNESS = "set_sharpness";
+    private static final String KEY_SET_DENSITY = "set_density";
 
     // Saved scan settings keys (unused Gamma removed)
     private static final String KEY_SCAN_SOURCE = "scan_source";
@@ -225,6 +226,7 @@ public class LocalPrefs {
         public boolean printDate = false;
         public boolean autoCorrect = false;
         public boolean sharpness = false;
+        public int density = 0; // -4 (lighter) .. 0 (Standard) .. +4 (darker)
     }
 
     private static final String KEY_SETTINGS_BY_PRINTER = "settings_by_printer_json";
@@ -321,6 +323,7 @@ public class LocalPrefs {
                 o.put("printDate", s.printDate);
                 o.put("autoCorrect", s.autoCorrect);
                 o.put("sharpness", s.sharpness);
+                o.put("density", me.print.print.PrintDensityHelper.clamp(s.density));
                 root.put(printerKey.trim().toLowerCase(), o);
                 sp.edit().putString(KEY_SETTINGS_BY_PRINTER, root.toString()).apply();
             } catch (Exception ignored) {}
@@ -350,6 +353,7 @@ public class LocalPrefs {
                     s.printDate = o.optBoolean("printDate", false);
                     s.autoCorrect = o.optBoolean("autoCorrect", false);
                     s.sharpness = o.optBoolean("sharpness", false);
+                    s.density = me.print.print.PrintDensityHelper.clamp(o.optInt("density", 0));
                     return s;
                 }
             } catch (Exception ignored) {}
@@ -373,6 +377,7 @@ public class LocalPrefs {
                     .putBoolean(KEY_SET_PRINT_DATE, s.printDate)
                     .putBoolean(KEY_SET_AUTO_CORRECT, s.autoCorrect)
                     .putBoolean(KEY_SET_SHARPNESS, s.sharpness)
+                    .putInt(KEY_SET_DENSITY, me.print.print.PrintDensityHelper.clamp(s.density))
                     .apply();
         }
     }
@@ -393,6 +398,7 @@ public class LocalPrefs {
             s.printDate = sp.getBoolean(KEY_SET_PRINT_DATE, false);
             s.autoCorrect = sp.getBoolean(KEY_SET_AUTO_CORRECT, false);
             s.sharpness = sp.getBoolean(KEY_SET_SHARPNESS, false);
+            s.density = me.print.print.PrintDensityHelper.clamp(sp.getInt(KEY_SET_DENSITY, 0));
             return s;
         }
     }

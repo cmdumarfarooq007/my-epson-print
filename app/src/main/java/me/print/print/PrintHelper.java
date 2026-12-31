@@ -224,6 +224,11 @@ public class PrintHelper {
 
     public static byte[] renderBitmapToJpegPlaced(Bitmap bmp, int pageW, int pageH, RectF destRect,
                                                   boolean borderless, boolean grayscale) throws IOException {
+        return renderBitmapToJpegPlaced(bmp, pageW, pageH, destRect, borderless, grayscale, 0);
+    }
+
+    public static byte[] renderBitmapToJpegPlaced(Bitmap bmp, int pageW, int pageH, RectF destRect,
+                                                  boolean borderless, boolean grayscale, int density) throws IOException {
         // Render at ~200 DPI (scale points 1/72 in -> pixels)
         float scale = 2.75f;
         int outW = Math.max(100, Math.round(pageW * scale));
@@ -253,6 +258,10 @@ public class PrintHelper {
         canvas.clipRect(clip);
         canvas.drawBitmap(bmp, null, scaledDest, paint);
         canvas.restore();
+
+        if (density != 0) {
+            PrintDensityHelper.applyToBitmapInPlace(sheet, density);
+        }
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         sheet.compress(Bitmap.CompressFormat.JPEG, 92, out);
@@ -437,6 +446,10 @@ public class PrintHelper {
     }
 
     public static byte[] renderPdfBytesToJpeg(Context ctx, byte[] pdfBytes, int pageIndex) throws IOException {
+        return renderPdfBytesToJpeg(ctx, pdfBytes, pageIndex, 0);
+    }
+
+    public static byte[] renderPdfBytesToJpeg(Context ctx, byte[] pdfBytes, int pageIndex, int density) throws IOException {
         java.io.File tmp = java.io.File.createTempFile("ipp_pdf_", ".pdf", ctx.getCacheDir());
         try {
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
@@ -454,6 +467,10 @@ public class PrintHelper {
             page.close();
             renderer.close();
             pfd.close();
+
+            if (density != 0) {
+                PrintDensityHelper.applyToBitmapInPlace(bmp, density);
+            }
 
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             bmp.compress(Bitmap.CompressFormat.JPEG, 92, out);

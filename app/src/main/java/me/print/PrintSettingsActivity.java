@@ -678,6 +678,15 @@ public class PrintSettingsActivity extends AppCompatActivity {
                 new boolean[]{caps.supportsQualityIndex(0), caps.supportsQualityIndex(1), caps.supportsQualityIndex(2)},
                 settings.qualityIdx, w -> settings.qualityIdx = w);
 
+        // 6b. Density (Low / Standard / High presets + manual 9-dot -4..+4 bar)
+        addRow("Density", me.print.print.PrintDensityHelper.formatRowSummary(settings.density), v ->
+                me.print.ui.DensityPickerDialog.show(this, settings.density, chosenDensity -> {
+                    settings.density = chosenDensity;
+                    String key = printer != null ? printer.getUniqueKey() : "";
+                    LocalPrefs.savePrintSettings(this, key, settings);
+                    renderRows();
+                }));
+
         // 7. Paper Source (strictly hide if <= 1 supported source)
         if (caps.supportedMediaSources.isEmpty() || caps.supportedMediaSources.size() > 1) {
             addFilteredRow("Paper Source", PAPER_SOURCE_LABELS,
@@ -836,6 +845,7 @@ public class PrintSettingsActivity extends AppCompatActivity {
         c.printDate = src.printDate;
         c.autoCorrect = src.autoCorrect;
         c.sharpness = src.sharpness;
+        c.density = src.density;
         return c;
     }
 

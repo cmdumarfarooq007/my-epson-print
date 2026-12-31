@@ -1530,7 +1530,7 @@ public class PrintActivity extends AppCompatActivity {
                                 sheet, settings.autoCorrect, settings.sharpness, settings.printDate);
                         RectF full = new RectF(0, 0, sz[0], sz[1]);
                         byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(
-                                sheet, sz[0], sz[1], full, true, settings.grayscale);
+                                sheet, sz[0], sz[1], full, true, settings.grayscale, settings.density);
                         sheet.recycle();
                         opts.documentFormat = "image/jpeg";
                         opts.jobName = "Sheet " + curSheet + "/" + totalSheets;
@@ -1586,7 +1586,7 @@ public class PrintActivity extends AppCompatActivity {
                                 orig, settings.autoCorrect, settings.sharpness, settings.printDate);
                         RectF dst = computeItemRectOnPage(item, eff.getWidth(), eff.getHeight(), itemSz[0], itemSz[1], settings.borderless);
                         byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(
-                                eff, itemSz[0], itemSz[1], dst, settings.borderless, settings.grayscale);
+                                eff, itemSz[0], itemSz[1], dst, settings.borderless, settings.grayscale, settings.density);
                         if (eff != orig) orig.recycle();
                         eff.recycle();
 
@@ -1628,7 +1628,7 @@ public class PrintActivity extends AppCompatActivity {
                             : photoItems.get(Math.max(0, Math.min(activePhotoIdx, photoItems.size() - 1)));
                     int[] sz = pageSizeForItem(printCanvas.getPageSizePts(), activeItem);
                     RectF rect = printCanvas.getPhotoRectOnPdfPage(sz[0], sz[1]);
-                    byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale);
+                    byte[] jpegBytes = PrintHelper.renderBitmapToJpegPlaced(bmp, sz[0], sz[1], rect, settings.borderless, settings.grayscale, settings.density);
                     IppClient.UploadProgress singleUp = p -> updateProgressUi.accept(
                             new int[]{PrintProgressMath.singleUploadTotal(p), p},
                             "Uploading to " + targetPrinter.getDisplayModel() + "...");
@@ -1669,7 +1669,7 @@ public class PrintActivity extends AppCompatActivity {
                                 if ("application/pdf".equalsIgnoreCase(fmt)) hasPdf = true;
                                 if ("image/pwg-raster".equalsIgnoreCase(fmt)) hasPwg = true;
                             }
-                            skipRawPdf = !hasPdf && hasPwg;
+                            skipRawPdf = (!hasPdf && hasPwg) || (settings.density != 0 && hasPwg);
                         }
                     }
 
@@ -1699,7 +1699,7 @@ public class PrintActivity extends AppCompatActivity {
                         final int pwgUploadSpan = jobPageCount > 1 ? 15 : 50;
                         File pwgFile = me.print.print.PwgRasterEncoder.encodePdfPagesToFile(
                                 this, pdfBytes, selectedPages, 150, settings.grayscale, duplex, tumble,
-                                pwgPaper.widthPts, pwgPaper.heightPts, sheetBack,
+                                pwgPaper.widthPts, pwgPaper.heightPts, sheetBack, settings.density,
                                 (cur, tot) -> {
                                     currentTotalHeader[0] = tot > 1
                                             ? ("Total · Page " + cur + " of " + tot)
@@ -1790,7 +1790,7 @@ public class PrintActivity extends AppCompatActivity {
                                     int renderTotal = PrintProgressMath.multiJobRenderTotal(pIdx, totalDocs);
                                     updateProgressUi.accept(new int[]{renderTotal, 5},
                                             "Preparing page " + num + " of " + totalDocs + "...");
-                                    byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx);
+                                    byte[] jpegPage = PrintHelper.renderPdfBytesToJpeg(this, pdfBytes, pageIdx, settings.density);
                                     opts.jobName = "PDF Page " + dispPage + (origCopies > 1 ? (" (c" + (copy + 1) + ")") : "");
                                     IppClient.UploadProgress pageUp = p -> updateProgressUi.accept(
                                             new int[]{PrintProgressMath.multiJobUploadTotal(pIdx, totalDocs, p), p},
