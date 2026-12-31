@@ -1215,63 +1215,105 @@ public class PrintActivity extends AppCompatActivity {
         float d = getResources().getDisplayMetrics().density;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (20 * d);
-        box.setPadding(pad, pad / 2, pad, pad / 2);
+        android.graphics.drawable.GradientDrawable cardBg = new android.graphics.drawable.GradientDrawable();
+        cardBg.setColor(Color.WHITE);
+        cardBg.setCornerRadius(12f * d);
+        box.setBackground(cardBg);
+        box.setPadding((int) (20 * d), (int) (18 * d), (int) (20 * d), (int) (16 * d));
 
-        // Dual-bar Epson iPrint-style progress UI: Top (Total / Overall) + Bottom (Current Page / Step)
+        // Row 1: "Printing..." (left) + "XX%" (right) matching Epson iPrint tablet screenshots
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+        TextView txtStage = new TextView(this);
+        txtStage.setText("Printing...");
+        txtStage.setTextColor(Color.parseColor("#4B5563"));
+        txtStage.setTextSize(15f);
+        topRow.addView(txtStage, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
         TextView txtTotalLabel = new TextView(this);
-        txtTotalLabel.setText("Total · Overall  0%");
-        txtTotalLabel.setTextColor(Color.parseColor("#002B80"));
-        txtTotalLabel.setTextSize(13.5f);
-        txtTotalLabel.setTypeface(null, android.graphics.Typeface.BOLD);
-        box.addView(txtTotalLabel);
+        txtTotalLabel.setText("0%");
+        txtTotalLabel.setTextColor(Color.parseColor("#4B5563"));
+        txtTotalLabel.setTextSize(15f);
+        LinearLayout.LayoutParams tllp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tllp.leftMargin = (int) (22 * d);
+        topRow.addView(txtTotalLabel, tllp);
+        box.addView(topRow);
 
         ProgressBar pbTotal = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         pbTotal.setMax(100);
         pbTotal.setProgress(0);
-        pbTotal.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#002B80")));
-        pbTotal.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#DCE3EE")));
+        pbTotal.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#00796B")));
+        pbTotal.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#E0E0E0")));
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, (int) (14 * d));
-        tlp.topMargin = (int) (6 * d);
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (4 * d));
+        tlp.topMargin = (int) (8 * d);
         box.addView(pbTotal, tlp);
 
-        TextView txtStage = new TextView(this);
-        txtStage.setText("Preparing document...");
-        txtStage.setTextColor(Color.parseColor("#1A1F2B"));
-        txtStage.setTextSize(13f);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+        // Row 2: "Page: X/Y" + thin teal progress bar (shown ONLY on multi-page jobs, matching Screenshot 2)
+        LinearLayout pageSection = new LinearLayout(this);
+        pageSection.setOrientation(LinearLayout.VERTICAL);
+        pageSection.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pslp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = (int) (14 * d);
-        box.addView(txtStage, slp);
+        pslp.topMargin = (int) (18 * d);
+
+        TextView txtPct = new TextView(this);
+        txtPct.setText("Page: 1/1");
+        txtPct.setTextColor(Color.parseColor("#4B5563"));
+        txtPct.setTextSize(14.5f);
+        pageSection.addView(txtPct);
 
         ProgressBar pbPage = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         pbPage.setMax(100);
         pbPage.setProgress(0);
-        pbPage.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#2563EB")));
-        pbPage.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#E5EAF2")));
+        pbPage.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#00796B")));
+        pbPage.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#E0E0E0")));
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, (int) (12 * d));
-        plp.topMargin = (int) (6 * d);
-        box.addView(pbPage, plp);
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (4 * d));
+        plp.topMargin = (int) (8 * d);
+        pageSection.addView(pbPage, plp);
+        box.addView(pageSection, pslp);
 
-        TextView txtPct = new TextView(this);
-        txtPct.setText("0%");
-        txtPct.setTextColor(Color.parseColor("#2563EB"));
-        txtPct.setTextSize(12.5f);
-        txtPct.setTypeface(null, android.graphics.Typeface.BOLD);
-        txtPct.setPadding(0, (int) (4 * d), 0, 0);
-        box.addView(txtPct);
+        // Subtle centered spinner matching Epson iPrint live status modal
+        ProgressBar spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        spinner.setIndeterminate(true);
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#00796B")));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams((int) (28 * d), (int) (28 * d));
+        spLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        spLp.topMargin = (int) (34 * d);
+        spLp.bottomMargin = (int) (26 * d);
+        box.addView(spinner, spLp);
 
-        // Live mid-job printer alert banner (amber warning / red blocking alert)
+        // Live mid-job printer alert banner (hidden unless blocking/warning reason reported)
         TextView txtAlertBanner = new TextView(this);
         txtAlertBanner.setVisibility(View.GONE);
         txtAlertBanner.setTextSize(12.5f);
         txtAlertBanner.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        alp.topMargin = (int) (10 * d);
+        alp.bottomMargin = (int) (12 * d);
         box.addView(txtAlertBanner, alp);
+
+        // Centered soft-gray CANCEL button matching Epson iPrint screenshots
+        TextView cancelBtnView = new TextView(this);
+        cancelBtnView.setText("CANCEL");
+        cancelBtnView.setTextColor(Color.parseColor("#111827"));
+        cancelBtnView.setTextSize(14f);
+        cancelBtnView.setTypeface(null, android.graphics.Typeface.BOLD);
+        cancelBtnView.setGravity(android.view.Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable cancelBg = new android.graphics.drawable.GradientDrawable();
+        cancelBg.setColor(Color.parseColor("#E0E0E0"));
+        cancelBg.setCornerRadius(3f * d);
+        cancelBtnView.setBackground(cancelBg);
+        cancelBtnView.setClickable(true);
+        cancelBtnView.setFocusable(true);
+        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams((int) (104 * d), (int) (42 * d));
+        cblp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        box.addView(cancelBtnView, cblp);
 
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AtomicBoolean cancelAttempted = new AtomicBoolean(false);
@@ -1307,7 +1349,6 @@ public class PrintActivity extends AppCompatActivity {
                             return false;
                         }
                         if (st == -1) {
-                            // Printer stopped returning job attributes; trust Cancel-Job acceptance
                             break;
                         }
                         try { Thread.sleep(500); } catch (InterruptedException ignored) { break; }
@@ -1336,17 +1377,12 @@ public class PrintActivity extends AppCompatActivity {
             }
         };
 
-        final AppDialog.Builder progBuilder = new AppDialog.Builder(this)
-                .setTitle("Printing to " + targetPrinter.getDisplayModel())
-                .setView(box)
-                .setCancelable(false);
-        progBuilder.setNegativeButtonKeepOpen("Cancel Job", () -> {
+        cancelBtnView.setOnClickListener(v -> {
             if (!cancelled.compareAndSet(false, true)) return;
-            TextView cancelBtn = progBuilder.getNegativeButtonView();
-            if (cancelBtn != null) cancelBtn.setEnabled(false);
+            cancelBtnView.setEnabled(false);
+            cancelBtnView.setAlpha(0.5f);
             txtStage.setText("Cancelling...");
             txtPrintStatus.setText("Cancelling...");
-            // Immediately abort active upload socket on cancelExecutor
             try {
                 cancelExecutor.execute(() -> {
                     IppClient.abortConnection(activeConn);
@@ -1359,21 +1395,33 @@ public class PrintActivity extends AppCompatActivity {
                 });
             } catch (Exception ignored) {}
         });
-        final android.app.Dialog progressDlg = progBuilder.show();
-        activeProgressDlg = progressDlg;
-        if (progressDlg == null || isFinishing() || isDestroyed()) {
+
+        final android.app.Dialog progressDlg = new android.app.Dialog(this);
+        progressDlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        progressDlg.setContentView(box);
+        progressDlg.setCancelable(false);
+        progressDlg.setCanceledOnTouchOutside(false);
+        android.view.Window progWin = progressDlg.getWindow();
+        if (progWin != null) {
+            progWin.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            int dlgW = Math.min((int) (dm.widthPixels * 0.80f), (int) (300 * d));
+            progWin.setLayout(dlgW, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            progWin.setElevation(12f * d);
+        }
+        if (isFinishing() || isDestroyed()) {
             btnPrint.setEnabled(true);
             return;
         }
+        progressDlg.show();
+        activeProgressDlg = progressDlg;
 
         final int[] monotonicTotal = new int[]{0};
-        final String[] currentTotalHeader = new String[]{"Total · Overall"};
-        final java.util.function.Consumer<Runnable> unused = r -> {};
+        final String[] currentTotalHeader = new String[]{""};
 
-        final java.util.function.BiConsumer<Integer, String> updatePageStep = (pagePct, msg) -> {};
-        final java.util.function.Consumer<Object[]> _noop = a -> {};
-
-        // Clean dual-bar UI updater: totalPct is strictly monotonic (never jumps backwards)
+        // Clean dual-bar UI updater:
+        // - Top row: "Printing...   XX%" + thin teal bar (monotonic 0 -> 100%)
+        // - Second row: "Page: X/Y" + thin teal bar (shown only when multi-page header is active)
         final android.util.Pair<ProgressBar, ProgressBar> bars = new android.util.Pair<>(pbTotal, pbPage);
         final java.util.function.BiConsumer<int[], String> updateProgressUi = (pcts, msg) -> {
             int rawTotal = PrintProgressMath.clamp(pcts[0]);
@@ -1384,11 +1432,27 @@ public class PrintActivity extends AppCompatActivity {
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 bars.first.setProgress(dispTotal);
-                bars.second.setProgress(dispPage);
-                txtTotalLabel.setText(header + "  " + dispTotal + "%");
-                txtPct.setText(dispPage + "%");
-                txtStage.setText(msg);
-                txtPrintStatus.setText(dispTotal + "% · " + msg);
+                txtTotalLabel.setText(dispTotal + "%");
+                if (cancelled.get()) {
+                    txtStage.setText("Cancelling...");
+                } else if (msg != null && msg.toLowerCase(java.util.Locale.US).startsWith("preparing")) {
+                    txtStage.setText("Preparing...");
+                } else {
+                    txtStage.setText("Printing...");
+                }
+                if (header != null && !header.isEmpty()) {
+                    String pageText = header.replace("Total · Page ", "Page: ").replace(" of ", "/");
+                    if (pageText.startsWith("Page: ")) {
+                        pageSection.setVisibility(View.VISIBLE);
+                        txtPct.setText(pageText);
+                        bars.second.setProgress(dispPage);
+                    } else {
+                        pageSection.setVisibility(View.GONE);
+                    }
+                } else {
+                    pageSection.setVisibility(View.GONE);
+                }
+                txtPrintStatus.setText(dispTotal + "% · " + (msg == null ? "Printing..." : msg));
             });
         };
 
@@ -1781,15 +1845,18 @@ public class PrintActivity extends AppCompatActivity {
                             int pollPct = PrintProgressMath.pollTotalWithImpressions(
                                     pollBasePct, attrs.impressionsCompleted, jobPageCount, attempt, maxAttempts);
                             String stageMsg;
-                            if (attrs.impressionsCompleted > 0 && jobPageCount > 1) {
-                                int shown = Math.min(attrs.impressionsCompleted, jobPageCount);
+                            int pageBarPct = 100;
+                            if (jobPageCount > 1 && attrs.impressionsCompleted >= 0) {
+                                int shown = Math.max(1, Math.min(attrs.impressionsCompleted, jobPageCount));
+                                currentTotalHeader[0] = "Total · Page " + shown + " of " + jobPageCount;
+                                pageBarPct = Math.min(100, (shown * 100) / jobPageCount);
                                 stageMsg = "Printing page " + shown + " of " + jobPageCount + "...";
                             } else if (st == IppClient.JOB_STATE_PENDING || st == IppClient.JOB_STATE_HELD) {
                                 stageMsg = "Waiting in queue on " + targetPrinter.getDisplayModel() + "...";
                             } else {
                                 stageMsg = "Printing on " + targetPrinter.getDisplayModel() + "...";
                             }
-                            updateProgressUi.accept(new int[]{pollPct, 100}, stageMsg);
+                            updateProgressUi.accept(new int[]{pollPct, pageBarPct}, stageMsg);
                             try { Thread.sleep(1500); } catch (InterruptedException ignored) { break; }
                         }
                     } else {
