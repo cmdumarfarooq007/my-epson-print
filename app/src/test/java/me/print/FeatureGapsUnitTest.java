@@ -372,4 +372,63 @@ public class FeatureGapsUnitTest {
         assertTrue(light[128] > id[128]);
         assertTrue(dark[128] < id[128]);
     }
+
+    @Test
+    public void pwgRasterEncoder_packBitsRoundTrip_matchesPwg51024Spec() throws Exception {
+        // Strict PWG 5102.4 Section 4.3.2 decoder:
+        //   0x00..0x7F -> repeat next pixel (cmd + 1) times
+        //   0x81..0xFF -> copy next (257 - cmd) literal pixels
+        //   0x80       -> forbidden/no-op (must never be emitted)
+        int[][] cases = new int[][]{
+                {1, 1},      // 1-pixel gray
+                {1, 3},      // 1-pixel RGB
+                {2, 3},      // 2 literal RGB pixels
+                {128, 3},    // exact max literal chunk
+                {129, 3},    // literal chunk boundary + 1 isolated pixel
+                {300, 3},    // multi-chunk mixed literals & runs
+                {1240, 1},   // typical A4 150 DPI gray row
+                {1240, 3}    // typical A4 150 DPI RGB row
+        };
+        for (int[] c : cases) {
+            int w = c[0];
+            int bpp = c[1];
+            byte[] src = new byte[w * bpp];
+            for (int x = 0; x < w; x++) {
+                // Mix long runs (white margins), short runs, and alternating literals
+                if (x < w / 6 || (x > w / 2 && x < (w / 2) + 150)) {
+                    for (int k = 0; k < bpp; k++) src[x * bpp + k] = (byte) 0xFF;
+                } else if (x == w - 1) {
+                    for (int k = 0; k < bpp; k++) src[x * bpp + k] = (byte) (0x42 + k);
+                } else {
+                    for (int k = 0; k < bpp; k++) src[x * bpp + k] = (byte) ((x * 37 + k * 71) & 0xFF);
+                }
+            }
+
+            java.io.ByteArrayOutputStream enc = new java.io.ByteArrayOutputStream();
+            me.print.print.PwgRasterEncoder.encodePackBitsRow(enc, src, w, bpp);
+            byte[] data = enc.toByteArray();
+
+            java.io.ByteArrayOutputStream dec = new java.io.ByteArrayOutputStream();
+            int idx = 0;
+            while (idx < data.length) {
+                int cmd = data[idx++] & 0xFF;
+                assertTrue("0x80 must never be emitted", cmd != 0x80);
+                if (cmd <= 127) {
+                    int count = cmd + 1;
+                    assertTrue("Truncated repeat pixel", idx + bpp <= data.length);
+                    for (int r = 0; r < count; r++) {
+                        dec.write(data, idx, bpp);
+                    }
+                    idx += bpp;
+                } else {
+                    int count = 257 - cmd;
+                    assertTrue("Truncated literal run", idx + count * bpp <= data.length);
+                    dec.write(data, idx, count * bpp);
+                    idx += count * bpp;
+                }
+            }
+            assertEquals("Round-trip length mismatch for w=" + w + " bpp=" + bpp, src.length, dec.size());
+            org.junit.Assert.assertArrayEquals("Round-trip bytes mismatch for w=" + w + " bpp=" + bpp, src, dec.toByteArray());
+        }
+    }
 }

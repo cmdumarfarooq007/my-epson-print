@@ -252,7 +252,14 @@ public class PwgRasterEncoder {
         }
     }
 
-    private static void encodePackBitsRow(OutputStream out, byte[] lineBytes, int w, int bpp) throws IOException {
+    /**
+     * Encodes one scanline using PWG 5102.4 Section 4.3.2 PackBits compression:
+     *   - Repeat run (1..128 pixels):  control byte = (rep - 1)   -> 0x00..0x7F, followed by 1 pixel
+     *   - Literal run (2..128 pixels): control byte = (257 - lit) -> 0x81..0xFF, followed by lit pixels
+     *   - Single isolated pixel:       encoded as repeat run of 1 (0x00)
+     *   - 0x80 is reserved/no-op in PWG Raster and is never emitted.
+     */
+    public static void encodePackBitsRow(OutputStream out, byte[] lineBytes, int w, int bpp) throws IOException {
         int x = 0;
         while (x < w) {
             // Check for a repeat run of identical pixels (at least 2 consecutive pixels)
@@ -275,9 +282,15 @@ public class PwgRasterEncoder {
                 }
                 lit++;
             }
-            // Control byte for literal run in PWG Raster is (256 - lit) -> (128..255)
-            out.write((byte) (256 - lit));
-            out.write(lineBytes, x * bpp, lit * bpp);
+            if (lit == 1) {
+                // Single isolated pixel: repeat 1x (0x00)
+                out.write(0);
+                out.write(lineBytes, x * bpp, bpp);
+            } else {
+                // Control byte for literal run (2..128) in PWG 5102.4 is (257 - lit) -> (0x81..0xFF)
+                out.write((byte) (257 - lit));
+                out.write(lineBytes, x * bpp, lit * bpp);
+            }
             x += lit;
         }
     }
