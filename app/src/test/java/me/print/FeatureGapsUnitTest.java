@@ -325,4 +325,22 @@ public class FeatureGapsUnitTest {
         assertTrue(me.print.net.PrinterWifiHelper.shouldTriggerAutoDiscovery(
                 false, true, false, true, false, 35_000L, 30_000L));
     }
+
+    @Test
+    public void dynamicPrinterCards_orderStableToggle_keepsL6460LeftAndL6390Right() {
+        me.print.model.PrinterInfo p6390 = new me.print.model.PrinterInfo("EPSON L6390 Series", "192.168.223.1");
+        p6390.wifiSsid = "DIRECT-AA-EPSON-L6390 Series";
+        me.print.model.PrinterInfo p6460 = new me.print.model.PrinterInfo("EPSON L6460 Series", "192.168.223.1");
+        p6460.wifiSsid = "DIRECT-BB-EPSON-L6460 Series";
+
+        java.util.List<me.print.model.PrinterInfo> input = java.util.Arrays.asList(p6390, p6460);
+        java.util.List<me.print.model.PrinterInfo> sorted = me.print.ui.DynamicPrinterCardsHelper.orderStableToggle(input);
+        assertEquals("EPSON L6460 Series", sorted.get(0).name);
+        assertEquals("EPSON L6390 Series", sorted.get(1).name);
+
+        // Even if already in right order, remains L6460 left / L6390 right
+        java.util.List<me.print.model.PrinterInfo> sorted2 = me.print.ui.DynamicPrinterCardsHelper.orderStableToggle(sorted);
+        assertEquals("EPSON L6460 Series", sorted2.get(0).name);
+        assertEquals("EPSON L6390 Series", sorted2.get(1).name);
+    }
 }

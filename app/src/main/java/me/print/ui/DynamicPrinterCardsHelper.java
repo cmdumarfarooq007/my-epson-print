@@ -35,6 +35,8 @@ public final class DynamicPrinterCardsHelper {
     }
 
     private static final int COLOR_NAVY = Color.parseColor("#002B80");
+    private static final int COLOR_ACTIVE_BG = Color.parseColor("#EBF2FF");
+    private static final int COLOR_ACTIVE_DIVIDER = Color.parseColor("#C7D8F5");
     private static final int COLOR_BORDER = Color.parseColor("#DCE2EC");
     private static final int COLOR_DIVIDER = Color.parseColor("#E5E9F0");
     private static final int COLOR_TEXT = Color.parseColor("#111827");
@@ -87,19 +89,9 @@ public final class DynamicPrinterCardsHelper {
             return;
         }
 
-        // 2+ live printers: ensure activePrinter is always included first
-        List<PrinterInfo> ordered = new ArrayList<>(livePrinters);
-        if (activePrinter != null) {
-            for (int i = 0; i < ordered.size(); i++) {
-                if (activePrinter.getUniqueKey().equals(ordered.get(i).getUniqueKey())) {
-                    if (i > 0) {
-                        PrinterInfo act = ordered.remove(i);
-                        ordered.add(0, act);
-                    }
-                    break;
-                }
-            }
-        }
+        // 2+ live printers: fixed left/right toggle order (L6460 left, L6390 right) —
+        // NEVER reorder when switching so each printer stays on its own side.
+        List<PrinterInfo> ordered = orderStableToggle(livePrinters);
         int showCount = Math.min(2, ordered.size());
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -119,11 +111,45 @@ public final class DynamicPrinterCardsHelper {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
+    /**
+     * Pure deterministic toggle ordering: keeps L6460 on the left and L6390 on the right
+     * regardless of which printer is currently selected.
+     */
+    public static List<PrinterInfo> orderStableToggle(List<PrinterInfo> printers) {
+        List<PrinterInfo> ordered = new ArrayList<>(printers);
+        ordered.sort((a, b) -> {
+            int ra = toggleRank(a);
+            int rb = toggleRank(b);
+            if (ra != rb) return Integer.compare(ra, rb);
+            String ma = a != null ? a.getDisplayModel() : "";
+            String mb = b != null ? b.getDisplayModel() : "";
+            int cmp = ma.compareToIgnoreCase(mb);
+            if (cmp != 0) return cmp;
+            String ka = a != null ? a.getUniqueKey() : "";
+            String kb = b != null ? b.getUniqueKey() : "";
+            return ka.compareToIgnoreCase(kb);
+        });
+        return ordered;
+    }
+
+    private static int toggleRank(PrinterInfo p) {
+        if (p == null) return 3;
+        String m = p.getDisplayModel().toLowerCase(java.util.Locale.US);
+        String s = p.wifiSsid == null ? "" : p.wifiSsid.toLowerCase(java.util.Locale.US);
+        if (m.contains("l6460") || s.contains("l6460")) return 0;
+        if (m.contains("l6390") || s.contains("l6390")) return 1;
+        return 2;
+    }
+
     private static MaterialCardView makeCard(Activity activity, float d, int strokeColor, float strokeDp) {
+        return makeCard(activity, d, Color.WHITE, strokeColor, strokeDp);
+    }
+
+    private static MaterialCardView makeCard(Activity activity, float d, int bgColor, int strokeColor, float strokeDp) {
         MaterialCardView card = new MaterialCardView(activity);
         card.setRadius(14f * d);
         card.setCardElevation(0.5f * d);
-        card.setCardBackgroundColor(Color.WHITE);
+        card.setCardBackgroundColor(bgColor);
         card.setStrokeColor(strokeColor);
         card.setStrokeWidth((int) Math.max(1f, strokeDp * d));
         card.setClickable(true);
@@ -180,7 +206,7 @@ public final class DynamicPrinterCardsHelper {
                                                            PrinterInfo p,
                                                            PrinterInfo.PrinterStatus st,
                                                            Callbacks callbacks) {
-        MaterialCardView card = makeCard(activity, d, COLOR_BORDER, 1f);
+        MaterialCardView card = makeCard(activity, d, COLOR_ACTIVE_BG, COLOR_NAVY, 1.5f);
         card.setOnClickListener(v -> { if (callbacks != null) callbacks.onTapActive(p); });
         card.setOnLongClickListener(v -> {
             if (callbacks != null) callbacks.onOpenPicker();
@@ -252,7 +278,11 @@ public final class DynamicPrinterCardsHelper {
                                                    PrinterInfo p, boolean isActive,
                                                    PrinterInfo.PrinterStatus st,
                                                    Callbacks callbacks) {
-        MaterialCardView card = makeCard(activity, d, isActive ? COLOR_NAVY : COLOR_BORDER, isActive ? 1.5f : 1f);
+        MaterialCardView card = makeCard(
+                activity, d,
+                isActive ? COLOR_ACTIVE_BG : Color.WHITE,
+                isActive ? COLOR_NAVY : COLOR_BORDER,
+                isActive ? 2f : 1f);
         card.setOnClickListener(v -> {
             if (callbacks == null) return;
             if (isActive) callbacks.onTapActive(p);
@@ -283,7 +313,7 @@ public final class DynamicPrinterCardsHelper {
 
         TextView title = new TextView(activity);
         title.setText(shortModelCompact(p));
-        title.setTextColor(COLOR_TEXT);
+        title.setTextColor(isActive ? COLOR_NAVY : COLOR_TEXT);
         title.setTextSize(14.5f);
         title.setTypeface(null, Typeface.BOLD);
         title.setSingleLine(true);
@@ -304,7 +334,7 @@ public final class DynamicPrinterCardsHelper {
         root.addView(spacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (10 * d)));
 
         View divider = new View(activity);
-        divider.setBackgroundColor(COLOR_DIVIDER);
+        divider.setBackgroundColor(isActive ? COLOR_ACTIVE_DIVIDER : COLOR_DIVIDER);
         root.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) Math.max(1f, d)));
 
         List<PrinterInfo.InkLevel> tanks = extractInkTanks(st);
@@ -368,7 +398,7 @@ public final class DynamicPrinterCardsHelper {
 
             FrameLayout track = new FrameLayout(activity);
             GradientDrawable tbg = new GradientDrawable();
-            tbg.setColor(Color.parseColor("#E5E7EB"));
+            tbg.setColor(Color.parseColor("#D6E4FA"));
             tbg.setCornerRadius((wide ? 4f : 3f) * d);
             track.setBackground(tbg);
             LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
