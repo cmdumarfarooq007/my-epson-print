@@ -287,4 +287,42 @@ public class FeatureGapsUnitTest {
         assertEquals(50, ko.pageBarPct);
         assertTrue(ko.totalPct >= 60 && ko.totalPct <= 70);
     }
+
+    @Test
+    public void printerWifiHelper_stickyBindingAndAutoDiscoveryRules() {
+        // Same SSID + alive -> keep existing bind
+        assertTrue(me.print.net.PrinterWifiHelper.shouldKeepExistingBinding(
+                "DIRECT-AA-EPSON-L6460", true, "direct-aa-epson-l6460"));
+        // Same SSID + dead -> re-bind
+        assertFalse(me.print.net.PrinterWifiHelper.shouldKeepExistingBinding(
+                "DIRECT-AA-EPSON-L6460", false, "DIRECT-AA-EPSON-L6460"));
+        // Different SSID -> re-bind
+        assertFalse(me.print.net.PrinterWifiHelper.shouldKeepExistingBinding(
+                "DIRECT-AA-EPSON-L6460", true, "DIRECT-BB-EPSON-L6390"));
+
+        // Blank SSID with 192.168.223.1 must NOT drop the Wi-Fi Direct bind
+        assertFalse(me.print.net.PrinterWifiHelper.shouldReleaseForTarget(
+                "DIRECT-AA-EPSON-L6460", "", "192.168.223.1"));
+        // Explicit Router IP SHOULD release Wi-Fi Direct bind
+        assertTrue(me.print.net.PrinterWifiHelper.shouldReleaseForTarget(
+                "DIRECT-AA-EPSON-L6460", "", "192.168.1.50"));
+        // Switching to a different SSID SHOULD release
+        assertTrue(me.print.net.PrinterWifiHelper.shouldReleaseForTarget(
+                "DIRECT-AA-EPSON-L6460", "DIRECT-BB-EPSON-L6390", "192.168.223.1"));
+
+        // Auto-discovery must stay quiet when bound & live printers exist (unless forced/modeChanged)
+        assertFalse(me.print.net.PrinterWifiHelper.shouldTriggerAutoDiscovery(
+                false, true, false, true, true, 60_000L, 30_000L));
+        // Forced refresh always runs
+        assertTrue(me.print.net.PrinterWifiHelper.shouldTriggerAutoDiscovery(
+                true, true, false, true, true, 1_000L, 30_000L));
+        // Mode change always runs
+        assertTrue(me.print.net.PrinterWifiHelper.shouldTriggerAutoDiscovery(
+                false, true, true, true, true, 1_000L, 30_000L));
+        // Unbound Router mode respects cooldown
+        assertFalse(me.print.net.PrinterWifiHelper.shouldTriggerAutoDiscovery(
+                false, true, false, true, false, 5_000L, 30_000L));
+        assertTrue(me.print.net.PrinterWifiHelper.shouldTriggerAutoDiscovery(
+                false, true, false, true, false, 35_000L, 30_000L));
+    }
 }

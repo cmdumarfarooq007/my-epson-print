@@ -29,10 +29,123 @@ public class PrinterWifiHelper {
 
     private static final Object CB_LOCK = new Object();
     private static ConnectivityManager.NetworkCallback activeCallback;
+    private static Network boundNetwork;
+    private static String boundSsid = "";
+    private static String pendingSsid = "";
+    private static final java.util.List<Callback> pendingCallbacks = new java.util.ArrayList<>();
     private static volatile String cachedSsid = "";
 
     public static void setCachedSsid(String ssid) {
         cachedSsid = cleanSsid(ssid);
+    }
+
+    /** Pure decision helper (unit-testable): keep existing bind when already alive for the same SSID. */
+    public static boolean shouldKeepExistingBinding(String currentBoundSsid, boolean boundAlive, String targetSsid) {
+        if (!boundAlive) return false;
+        String cur = cleanSsid(currentBoundSsid);
+        String tgt = cleanSsid(targetSsid);
+        return !cur.isEmpty() && !tgt.isEmpty() && cur.equalsIgnoreCase(tgt);
+    }
+
+    /** Pure decision helper (unit-testable): only drop a Wi-Fi Direct bind when switching away to a non-Direct target. */
+    public static boolean shouldReleaseForTarget(String currentBoundSsid, String targetSsid, String targetHost) {
+        String cur = cleanSsid(currentBoundSsid);
+        if (cur.isEmpty()) return false;
+        String tgt = cleanSsid(targetSsid);
+        if (!tgt.isEmpty()) {
+            return !cur.equalsIgnoreCase(tgt);
+        }
+        String host = targetHost == null ? "" : targetHost.trim();
+        return !"192.168.223.1".equals(host);
+    }
+
+    /** Pure decision helper (unit-testable): decide whether an automatic (non-forced) screen event should re-run discovery. */
+    public static boolean shouldTriggerAutoDiscovery(boolean force, boolean wifiEnabled,
+                                                     boolean modeChanged, boolean hasLivePrinters,
+                                                     boolean activeBoundAlive, long elapsedMs,
+                                                     long cooldownMs) {
+        if (!wifiEnabled) return true;
+        if (force || modeChanged) return true;
+        if (!hasLivePrinters) return true;
+        if (activeBoundAlive) return false;
+        return elapsedMs >= cooldownMs;
+    }
+
+    public static String getBoundSsid() {
+        synchronized (CB_LOCK) {
+            return boundSsid == null ? "" : boundSsid;
+        }
+    }
+
+    public static Network getBoundNetwork(Context ctx) {
+        synchronized (CB_LOCK) {
+            if (boundNetwork != null && isNetworkWifiAlive(ctx, boundNetwork)) {
+                return boundNetwork;
+            }
+        }
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                Network proc = cm.getBoundNetworkForProcess();
+                if (proc != null && isNetworkWifiAlive(ctx, proc)) {
+                    return proc;
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    public static boolean isBoundNetworkAlive(Context ctx) {
+        return getBoundNetwork(ctx) != null;
+    }
+
+    public static boolean isBoundTo(Context ctx, String ssid) {
+        String cur;
+        synchronized (CB_LOCK) {
+            cur = boundSsid;
+        }
+        return shouldKeepExistingBinding(cur, isBoundNetworkAlive(ctx), ssid);
+    }
+
+    public static boolean isPrinterNetwork(Context ctx, Network network) {
+        if (network == null) return false;
+        synchronized (CB_LOCK) {
+            if (network.equals(boundNetwork)) return true;
+        }
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                return network.equals(cm.getBoundNetworkForProcess());
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private static boolean isNetworkWifiAlive(Context ctx, Network network) {
+        if (network == null) return false;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static void releaseIfNotSameNetwork(Context ctx, PrinterInfo target) {
+        String cur;
+        synchronized (CB_LOCK) {
+            cur = boundSsid;
+        }
+        String tgtSsid = target != null ? target.wifiSsid : "";
+        String tgtHost = target != null ? target.host : "";
+        if (shouldReleaseForTarget(cur, tgtSsid, tgtHost)) {
+            release(ctx);
+        }
     }
 
     /**
@@ -371,9 +484,10 @@ public class PrinterWifiHelper {
             main.post(() -> cb.onUnavailable("ConnectivityManager unavailable"));
             return;
         }
-        if (ssid == null || ssid.trim().isEmpty()) {
-            // No separate Wi-Fi SSID configured -> use default network (home Wi-Fi)
-            release(ctx);
+        final String targetSsid = ssid == null ? "" : ssid.trim();
+        if (targetSsid.isEmpty()) {
+            // No separate Wi-Fi SSID configured -> keep existing network if alive; callers switching
+            // explicitly to a LAN IP use releaseIfNotSameNetwork().
             main.post(cb::onConnected);
             return;
         }
@@ -382,10 +496,27 @@ public class PrinterWifiHelper {
             return;
         }
 
+        // Reuse existing live Wi-Fi Direct binding instead of tearing it down & re-prompting!
+        if (isBoundTo(ctx, targetSsid)) {
+            AppLog.log("WIFI", "Keeping existing bind for " + targetSsid);
+            main.post(cb::onConnected);
+            return;
+        }
+
+        // Coalesce concurrent connect attempts for the exact same SSID while pending
+        synchronized (CB_LOCK) {
+            if (activeCallback != null && pendingSsid != null
+                    && pendingSsid.equalsIgnoreCase(targetSsid)) {
+                pendingCallbacks.add(cb);
+                AppLog.log("WIFI", "Coalesced pending bind request for " + targetSsid);
+                return;
+            }
+        }
+
         release(ctx);
 
         WifiNetworkSpecifier.Builder specBuilder = new WifiNetworkSpecifier.Builder()
-                .setSsid(ssid.trim());
+                .setSsid(targetSsid);
         if (password != null && !password.trim().isEmpty()) {
             specBuilder.setWpa2Passphrase(password.trim());
         }
@@ -399,53 +530,102 @@ public class PrinterWifiHelper {
         final ConnectivityManager.NetworkCallback myCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(@NonNull Network network) {
+                java.util.List<Callback> toNotify;
                 synchronized (CB_LOCK) {
                     if (activeCallback != this) return;
+                    boundNetwork = network;
+                    boundSsid = targetSsid;
+                    pendingSsid = "";
+                    toNotify = new java.util.ArrayList<>(pendingCallbacks);
+                    pendingCallbacks.clear();
                 }
+                setCachedSsid(targetSsid);
                 try {
                     cm.bindProcessToNetwork(network);
                 } catch (Exception ignored) {}
-                main.post(cb::onConnected);
+                AppLog.log("WIFI", "Bound to Wi-Fi Direct: " + targetSsid);
+                main.post(() -> {
+                    for (Callback c : toNotify) {
+                        if (c != null) c.onConnected();
+                    }
+                });
             }
 
             @Override
             public void onLost(@NonNull Network network) {
+                boolean wasBound;
                 synchronized (CB_LOCK) {
                     if (activeCallback != this) return;
-                }
-                try {
-                    if (network.equals(cm.getBoundNetworkForProcess())) {
-                        cm.bindProcessToNetwork(null);
+                    wasBound = network.equals(boundNetwork)
+                            || network.equals(cm.getBoundNetworkForProcess());
+                    if (wasBound) {
+                        boundNetwork = null;
+                        boundSsid = "";
+                        pendingSsid = "";
+                        setCachedSsid("");
                     }
-                } catch (Exception ignored) {}
+                }
+                if (wasBound) {
+                    try {
+                        if (network.equals(cm.getBoundNetworkForProcess())) {
+                            cm.bindProcessToNetwork(null);
+                        }
+                    } catch (Exception ignored) {}
+                    AppLog.log("WIFI", "Bound printer network lost: " + targetSsid);
+                }
             }
 
             @Override
             public void onUnavailable() {
+                java.util.List<Callback> toNotify;
                 synchronized (CB_LOCK) {
                     if (activeCallback != this) return;
                     activeCallback = null;
+                    boundNetwork = null;
+                    boundSsid = "";
+                    pendingSsid = "";
+                    toNotify = new java.util.ArrayList<>(pendingCallbacks);
+                    pendingCallbacks.clear();
                 }
                 try {
                     cm.bindProcessToNetwork(null);
                 } catch (Exception ignored) {}
-                AppLog.log("WIFI", "Direct connect unavailable for " + ssid);
-                main.post(() -> cb.onUnavailable("Could not connect to Wi-Fi '" + ssid + "'"));
+                AppLog.log("WIFI", "Direct connect unavailable for " + targetSsid);
+                final String msg = "Could not connect to Wi-Fi '" + targetSsid + "'";
+                main.post(() -> {
+                    for (Callback c : toNotify) {
+                        if (c != null) c.onUnavailable(msg);
+                    }
+                });
             }
         };
 
         synchronized (CB_LOCK) {
             activeCallback = myCallback;
+            pendingSsid = targetSsid;
+            pendingCallbacks.clear();
+            pendingCallbacks.add(cb);
         }
         try {
-            AppLog.log("WIFI", "Requesting Wi-Fi Direct bind: " + ssid);
+            AppLog.log("WIFI", "Requesting Wi-Fi Direct bind: " + targetSsid);
             cm.requestNetwork(request, myCallback);
         } catch (Exception e) {
+            java.util.List<Callback> toNotify;
             synchronized (CB_LOCK) {
-                if (activeCallback == myCallback) activeCallback = null;
+                if (activeCallback == myCallback) {
+                    activeCallback = null;
+                    pendingSsid = "";
+                }
+                toNotify = new java.util.ArrayList<>(pendingCallbacks);
+                pendingCallbacks.clear();
             }
             AppLog.log("WIFI", "requestNetwork error: " + e.getMessage());
-            main.post(() -> cb.onUnavailable(e.getMessage()));
+            final String msg = e.getMessage();
+            main.post(() -> {
+                for (Callback c : toNotify) {
+                    if (c != null) c.onUnavailable(msg);
+                }
+            });
         }
     }
 
@@ -483,7 +663,12 @@ public class PrinterWifiHelper {
         synchronized (CB_LOCK) {
             toUnreg = activeCallback;
             activeCallback = null;
+            boundNetwork = null;
+            boundSsid = "";
+            pendingSsid = "";
+            pendingCallbacks.clear();
         }
+        setCachedSsid("");
         if (toUnreg != null) {
             try {
                 cm.unregisterNetworkCallback(toUnreg);

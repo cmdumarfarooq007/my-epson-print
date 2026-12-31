@@ -91,7 +91,7 @@ public class StatusActivity extends AppCompatActivity {
                     @Override public void onUnavailable(String reason) { if (!isFinishing()) loadStatus(); }
                 });
             } else {
-                PrinterWifiHelper.release(this);
+                PrinterWifiHelper.releaseIfNotSameNetwork(this, picked);
                 loadStatus();
             }
         });

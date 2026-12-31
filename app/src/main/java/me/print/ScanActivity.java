@@ -150,7 +150,7 @@ public class ScanActivity extends AppCompatActivity {
                                     }
                                 });
                     } else {
-                        PrinterWifiHelper.release(this);
+                        PrinterWifiHelper.releaseIfNotSameNetwork(this, picked);
                         probeSelectedScanner(picked);
                     }
                 }));

@@ -52,6 +52,11 @@ public class MainActivity extends AppCompatActivity {
     private final List<PrinterInfo> livePrinters = new ArrayList<>();
     private final Map<String, PrinterInfo.PrinterStatus> liveStatusMap = new HashMap<>();
     private boolean searching = false;
+    private long lastDiscoveryMs = 0L;
+    private boolean lastOnRouterMode = false;
+    private boolean lastWifiEnabled = false;
+    private Runnable debouncedRefreshRunnable = null;
+    private static final long AUTO_DISCOVERY_COOLDOWN_MS = 30_000L;
 
     private PrinterDiscovery discovery;
     private ConnectivityManager connectivityManager;
@@ -258,6 +263,10 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (debouncedRefreshRunnable != null) {
+            mainHandler.removeCallbacks(debouncedRefreshRunnable);
+            debouncedRefreshRunnable = null;
+        }
         unregisterNetworkWatchers();
         if (discovery != null) discovery.stop();
     }
@@ -279,8 +288,12 @@ public class MainActivity extends AppCompatActivity {
                     if (isFinishing() || isDestroyed()) return;
                     String action = intent.getAction();
                     if (WifiManager.WIFI_STATE_CHANGED_ACTION.equals(action)) {
+                        int st = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN);
+                        if (st != WifiManager.WIFI_STATE_ENABLED && st != WifiManager.WIFI_STATE_DISABLED) {
+                            return;
+                        }
                         updateWifiBadge();
-                        refreshLiveDiscovery();
+                        scheduleDebouncedRefresh(true, 600);
                     } else if (WifiManager.SCAN_RESULTS_AVAILABLE_ACTION.equals(action)) {
                         updateWifiBadge();
                         if (PrinterWifiHelper.isWifiEnabled(MainActivity.this)
@@ -306,12 +319,20 @@ public class MainActivity extends AppCompatActivity {
                     @Override
                     public void onAvailable(@NonNull Network network) {
                         mainHandler.post(() -> {
-                            if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
+                            if (isFinishing() || isDestroyed()) return;
+                            updateWifiBadge();
+                            if (!PrinterWifiHelper.isBoundNetworkAlive(MainActivity.this)) {
+                                scheduleDebouncedRefresh(false, 1000);
+                            }
                         });
                     }
 
                     @Override
                     public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
+                        if (PrinterWifiHelper.isBoundNetworkAlive(MainActivity.this)
+                                && !PrinterWifiHelper.isPrinterNetwork(MainActivity.this, network)) {
+                            return;
+                        }
                         android.net.TransportInfo ti = caps.getTransportInfo();
                         if (ti instanceof android.net.wifi.WifiInfo) {
                             PrinterWifiHelper.setCachedSsid(((android.net.wifi.WifiInfo) ti).getSSID());
@@ -323,9 +344,17 @@ public class MainActivity extends AppCompatActivity {
 
                     @Override
                     public void onLost(@NonNull Network network) {
-                        PrinterWifiHelper.setCachedSsid("");
+                        boolean wasPrinterNet = PrinterWifiHelper.isPrinterNetwork(MainActivity.this, network);
+                        if (PrinterWifiHelper.isBoundNetworkAlive(MainActivity.this) && !wasPrinterNet) {
+                            return;
+                        }
+                        if (wasPrinterNet) {
+                            PrinterWifiHelper.setCachedSsid("");
+                        }
                         mainHandler.post(() -> {
-                            if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
+                            if (isFinishing() || isDestroyed()) return;
+                            updateWifiBadge();
+                            scheduleDebouncedRefresh(wasPrinterNet, 1200);
                         });
                     }
                 };
@@ -334,14 +363,24 @@ public class MainActivity extends AppCompatActivity {
                     @Override
                     public void onAvailable(@NonNull Network network) {
                         mainHandler.post(() -> {
-                            if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
+                            if (isFinishing() || isDestroyed()) return;
+                            updateWifiBadge();
+                            if (!PrinterWifiHelper.isBoundNetworkAlive(MainActivity.this)) {
+                                scheduleDebouncedRefresh(false, 1000);
+                            }
                         });
                     }
 
                     @Override
                     public void onLost(@NonNull Network network) {
+                        boolean wasPrinterNet = PrinterWifiHelper.isPrinterNetwork(MainActivity.this, network);
+                        if (PrinterWifiHelper.isBoundNetworkAlive(MainActivity.this) && !wasPrinterNet) {
+                            return;
+                        }
                         mainHandler.post(() -> {
-                            if (!isFinishing() && !isDestroyed()) refreshLiveDiscovery();
+                            if (isFinishing() || isDestroyed()) return;
+                            updateWifiBadge();
+                            scheduleDebouncedRefresh(wasPrinterNet, 1200);
                         });
                     }
                 };
@@ -354,6 +393,19 @@ public class MainActivity extends AppCompatActivity {
                 connectivityManager.registerNetworkCallback(req, wifiCallback);
             } catch (Exception ignored) {}
         }
+    }
+
+    private void scheduleDebouncedRefresh(boolean force, long delayMs) {
+        if (debouncedRefreshRunnable != null) {
+            mainHandler.removeCallbacks(debouncedRefreshRunnable);
+        }
+        debouncedRefreshRunnable = () -> {
+            debouncedRefreshRunnable = null;
+            if (!isFinishing() && !isDestroyed()) {
+                refreshLiveDiscovery(force);
+            }
+        };
+        mainHandler.postDelayed(debouncedRefreshRunnable, delayMs);
     }
 
     private void unregisterNetworkWatchers() {
@@ -381,19 +433,69 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshLiveDiscovery() {
-        updateWifiBadge();
-        if (discovery != null) discovery.stop();
-        livePrinters.clear();
-        liveStatusMap.clear();
+        refreshLiveDiscovery(false);
+    }
 
-        if (!PrinterWifiHelper.isWifiEnabled(this)) {
+    private void refreshLiveDiscovery(boolean force) {
+        updateWifiBadge();
+        boolean wifiEnabled = PrinterWifiHelper.isWifiEnabled(this);
+        boolean onRouter = PrinterWifiHelper.isOnRouterWifi(this);
+        boolean modeChanged = (wifiEnabled != lastWifiEnabled) || (onRouter != lastOnRouterMode);
+        boolean boundAlive = currentPrinter != null
+                && currentPrinter.wifiSsid != null
+                && !currentPrinter.wifiSsid.trim().isEmpty()
+                && PrinterWifiHelper.isBoundTo(this, currentPrinter.wifiSsid);
+        long elapsed = android.os.SystemClock.elapsedRealtime() - lastDiscoveryMs;
+
+        if (!wifiEnabled) {
+            lastWifiEnabled = false;
+            lastOnRouterMode = false;
+            if (discovery != null) discovery.stop();
+            livePrinters.clear();
+            liveStatusMap.clear();
             searching = false;
             renderPrinterHeader();
             return;
         }
 
-        searching = true;
-        boolean onRouter = PrinterWifiHelper.isOnRouterWifi(this);
+        // Keep the currently bound printer in livePrinters so switching screens never wipes it
+        if (boundAlive) {
+            boolean present = false;
+            for (PrinterInfo p : livePrinters) {
+                if (p.getUniqueKey().equals(currentPrinter.getUniqueKey())) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) {
+                livePrinters.add(0, currentPrinter);
+            }
+        }
+
+        if (!PrinterWifiHelper.shouldTriggerAutoDiscovery(
+                force, true, modeChanged, !livePrinters.isEmpty(), boundAlive, elapsed, AUTO_DISCOVERY_COOLDOWN_MS)) {
+            renderPrinterHeader();
+            if (currentPrinter != null) {
+                probePrinterStatus(currentPrinter);
+            }
+            return;
+        }
+
+        lastWifiEnabled = true;
+        lastOnRouterMode = onRouter;
+        lastDiscoveryMs = android.os.SystemClock.elapsedRealtime();
+
+        if (discovery != null) discovery.stop();
+        // Only clear existing cards on an explicit forced refresh or mode switch
+        if (force || modeChanged) {
+            livePrinters.clear();
+            liveStatusMap.clear();
+            if (boundAlive) {
+                livePrinters.add(currentPrinter);
+            }
+        }
+
+        searching = livePrinters.isEmpty();
         if (!onRouter) {
             mergeDirectSsids();
             PrinterWifiHelper.startWifiScan(this);
@@ -416,9 +518,6 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         } else {
-            // Wi-Fi radio is ON but not yet connected to a router -> wait briefly for Wi-Fi scan results
-            searching = true;
-            renderPrinterHeader();
             mainHandler.postDelayed(() -> {
                 if (!isFinishing() && !isDestroyed() && searching) {
                     searching = false;
@@ -723,7 +822,7 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         } else {
-            PrinterWifiHelper.release(this);
+            PrinterWifiHelper.releaseIfNotSameNetwork(this, target);
             probePrinterStatus(target);
             Toast.makeText(this, "Switched to " + target.getDisplayModel(), Toast.LENGTH_SHORT).show();
         }
@@ -783,7 +882,7 @@ public class MainActivity extends AppCompatActivity {
                         Toast.makeText(this, next
                                 ? "Showing all nearby printers"
                                 : "Showing My Printers only", Toast.LENGTH_SHORT).show();
-                        refreshLiveDiscovery();
+                        refreshLiveDiscovery(true);
                         return;
                     }
                     PrinterInfo p = saved.get(idx - 1);
@@ -797,7 +896,7 @@ public class MainActivity extends AppCompatActivity {
                         } else {
                             LocalPrefs.deletePrinter(this, p.getUniqueKey());
                             currentPrinter = LocalPrefs.loadPrinter(this);
-                            refreshLiveDiscovery();
+                            refreshLiveDiscovery(true);
                             Toast.makeText(this, "Removed " + p.getDisplayModel(), Toast.LENGTH_SHORT).show();
                         }
                     });

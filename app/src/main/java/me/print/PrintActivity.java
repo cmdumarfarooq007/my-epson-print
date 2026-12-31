@@ -1185,7 +1185,7 @@ public class PrintActivity extends AppCompatActivity {
                 }
             });
         } else {
-            PrinterWifiHelper.release(this);
+            PrinterWifiHelper.releaseIfNotSameNetwork(this, chosen);
             startDirectIppPrintWithProgress(chosen);
         }
     }
