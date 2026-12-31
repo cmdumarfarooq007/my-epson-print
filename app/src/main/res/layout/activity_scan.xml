@@ -71,7 +71,7 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:padding="14dp">
+        android:padding="@dimen/scan_bed_pad">
 
         <FrameLayout
             android:layout_width="match_parent"
@@ -194,7 +194,7 @@
     <LinearLayout
         android:id="@+id/layoutScanPagesBar"
         android:layout_width="match_parent"
-        android:layout_height="72dp"
+        android:layout_height="@dimen/scan_strip_height"
         android:background="#2B2B2B"
         android:orientation="horizontal"
         android:gravity="center_vertical"

@@ -223,9 +223,10 @@ public class PrintCanvasView extends View {
 
     private void computePaperRect() {
         float d = getResources().getDisplayMetrics().density;
-        float topPad = 42f * d;
-        float bottomPad = 32f * d;
-        float sidePad = 28f * d;
+        boolean shortHeight = getHeight() < getWidth();
+        float topPad = (shortHeight ? 24f : 42f) * d;
+        float bottomPad = (shortHeight ? 16f : 32f) * d;
+        float sidePad = (shortHeight ? 24f : 28f) * d;
         float availW = Math.max(1f, getWidth() - sidePad * 2f);
         float availH = Math.max(1f, getHeight() - topPad - bottomPad);
         int[] sz = getPageSizePts();

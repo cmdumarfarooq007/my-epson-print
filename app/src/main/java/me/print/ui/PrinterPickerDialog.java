@@ -386,7 +386,7 @@ public final class PrinterPickerDialog {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-            int width = Math.min((int) (dm.widthPixels * 0.92f), (int) (420 * d));
+            int width = Math.min((int) (dm.widthPixels * 0.92f), (int) (500 * d));
             window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
             window.setElevation(10f * d);
         }

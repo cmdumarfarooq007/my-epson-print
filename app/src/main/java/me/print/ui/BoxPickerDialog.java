@@ -160,8 +160,8 @@ public final class BoxPickerDialog {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-            int width = Math.min((int) (dm.widthPixels * 0.88f), (int) (390 * d));
-            int maxHeight = (int) (dm.heightPixels * 0.70f);
+            int width = Math.min((int) (dm.widthPixels * 0.88f), (int) (440 * d));
+            int maxHeight = (int) (dm.heightPixels * (dm.widthPixels > dm.heightPixels ? 0.82f : 0.70f));
             window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
             window.setElevation(10f * d);
             card.post(() -> {

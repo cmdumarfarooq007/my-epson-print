@@ -60,6 +60,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
+            android:paddingStart="@dimen/settings_horiz_pad"
+            android:paddingEnd="@dimen/settings_horiz_pad"
             android:background="#FFFFFF" />
     </ScrollView>
 </LinearLayout>

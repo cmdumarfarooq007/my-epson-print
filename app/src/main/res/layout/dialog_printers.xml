@@ -54,7 +54,7 @@
     <ListView
         android:id="@+id/listPrinters"
         android:layout_width="match_parent"
-        android:layout_height="260dp"
+        android:layout_height="@dimen/picker_list_height"
         android:divider="#E2E7EF"
         android:dividerHeight="1dp" />
 

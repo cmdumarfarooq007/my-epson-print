@@ -302,8 +302,8 @@ public final class AppDialog {
             if (window != null) {
                 window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-                int width = Math.min((int) (dm.widthPixels * 0.90f), (int) (400 * d));
-                int maxHeight = (int) (dm.heightPixels * 0.78f);
+                int width = Math.min((int) (dm.widthPixels * 0.90f), (int) (460 * d));
+                int maxHeight = (int) (dm.heightPixels * (dm.widthPixels > dm.heightPixels ? 0.84f : 0.78f));
                 window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
                 window.setElevation(10f * d);
                 card.post(() -> {

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="home_horiz_pad">14dp</dimen>
+    <dimen name="home_tile_height">128dp</dimen>
+    <dimen name="settings_horiz_pad">16dp</dimen>
+    <dimen name="status_horiz_pad">10dp</dimen>
+    <dimen name="picker_list_height">260dp</dimen>
+    <dimen name="print_filmstrip_height">76dp</dimen>
+    <dimen name="scan_bed_pad">14dp</dimen>
+    <dimen name="scan_strip_height">72dp</dimen>
+</resources>
