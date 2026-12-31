@@ -582,6 +582,8 @@ public class MainActivity extends AppCompatActivity {
                     if (s.name != null && !s.name.isEmpty()) np.name = s.name;
                     np.wifiSsid = s.wifiSsid;
                     np.wifiPassword = s.wifiPassword;
+                    if (s.ippUseTls) np.ippUseTls = true;
+                    if (s.esclUseTls) np.esclUseTls = true;
                     break;
                 }
             }

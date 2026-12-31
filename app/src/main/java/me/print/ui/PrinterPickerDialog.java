@@ -263,6 +263,8 @@ public final class PrinterPickerDialog {
                         if (meta.name != null && !meta.name.isEmpty()) np.name = meta.name;
                         np.wifiSsid = meta.wifiSsid;
                         np.wifiPassword = meta.wifiPassword;
+                        if (meta.ippUseTls) np.ippUseTls = true;
+                        if (meta.esclUseTls) np.esclUseTls = true;
                     }
                     if (!showAllNearby && !isMyPrinter(savedPrinters, np.host, np.wifiSsid, np.getDisplayModel())) {
                         continue;
@@ -272,6 +274,8 @@ public final class PrinterPickerDialog {
                         PrinterInfo existing = liveList.get(i);
                         if (existing.host.equalsIgnoreCase(np.host)
                                 && (existing.wifiSsid == null || existing.wifiSsid.isEmpty())) {
+                            if (existing.ippUseTls) np.ippUseTls = true;
+                            if (existing.esclUseTls) np.esclUseTls = true;
                             liveList.set(i, np);
                             merged = true;
                             break;

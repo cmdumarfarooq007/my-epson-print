@@ -40,11 +40,14 @@ public final class PaperSizeMapper {
         addKnown("na_5x7_5x7in", "5 x 7 in / 127 x 178 mm", 360, 504);
         addKnown("na_govt-letter_8x10in", "8 x 10 in / 20 x 25 cm", 576, 720);
         addKnown("om_wide-16x9_102x181mm", "16:9 wide size (102 x 181 mm)", 289, 513);
+        addKnown("om_hivision_101.6x180.6mm", "16:9 wide size (102 x 181 mm)", 288, 512);
         addKnown("oe_photo-16x9_4x7.1in", "16:9 wide size (102 x 181 mm)", 288, 511);
         addKnown("iso_a4_210x297mm", "A4 210 x 297 mm", 595, 842);
         addKnown("iso_a5_148x210mm", "A5 148 x 210 mm", 420, 595);
         addKnown("iso_a6_105x148mm", "A6 105 x 148 mm", 298, 420);
         addKnown("na_legal_8.5x14in", "Legal 8 1/2 x 14 in", 612, 1008);
+        addKnown("om_indian-legal_215x345mm", "Indian-Legal 215 x 345 mm", 609, 978);
+        addKnown("na_foolscap_8.5x13in", "Foolscap 8.5 x 13 in", 612, 936);
         addKnown("na_letter_8.5x11in", "Letter 8 1/2 x 11 in", 612, 792);
         addKnown("jis_b5_182x257mm", "B5 182 x 257 mm", 516, 729);
         addKnown("iso_b5_176x250mm", "B5 (ISO) 176 x 250 mm", 499, 709);
@@ -52,6 +55,8 @@ public final class PaperSizeMapper {
         addKnown("oe_photo-l_3.5x5in", "3.5 x 5 in / 89 x 127 mm", 252, 360);
         addKnown("jpn_hagaki_100x148mm", "Post Card 100 x 148 mm", 283, 420);
         addKnown("na_number-10_4.125x9.5in", "Envelope #10 4 1/8 x 9 1/2 in", 297, 684);
+        addKnown("iso_c6_114x162mm", "Envelope C6 114 x 162 mm", 323, 459);
+        addKnown("iso_dl_110x220mm", "Envelope DL 110 x 220 mm", 312, 624);
     }
 
     private static void addKnown(String keyword, String label, int wPts, int hPts) {
