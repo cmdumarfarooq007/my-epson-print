@@ -1649,7 +1649,11 @@ public class PrintActivity extends AppCompatActivity {
                     int total = Math.max(1, PrintHelper.getPdfPageCount(this, pdfBytes));
                     String activeRange = resolveActivePageRange(total);
                     List<Integer> selectedPages = PrintHelper.parsePageRange(activeRange, total);
-                    jobPageCount = Math.max(1, selectedPages.size());
+                    jobPageCount = Math.max(1, selectedPages.size()) * Math.max(1, copies);
+                    if (jobPageCount > 1) {
+                        // Reserve 30..98% for REAL physical printing progress reported by the printer
+                        pollBasePct = 30;
+                    }
                     byte[] jobPdf = "All".equalsIgnoreCase(activeRange)
                             ? pdfBytes
                             : PrintHelper.extractPdfPages(this, pdfBytes, selectedPages);
@@ -1670,9 +1674,12 @@ public class PrintActivity extends AppCompatActivity {
                     }
 
                     if (!skipRawPdf) {
-                        IppClient.UploadProgress singleUp = p -> updateProgressUi.accept(
-                                new int[]{PrintProgressMath.singleUploadTotal(p), p},
-                                "Uploading PDF to " + targetPrinter.getDisplayModel() + "...");
+                        final int uploadCapBase = jobPageCount;
+                        IppClient.UploadProgress singleUp = p -> {
+                            int upTotal = uploadCapBase > 1 ? ((p * 30) / 100) : PrintProgressMath.singleUploadTotal(p);
+                            updateProgressUi.accept(new int[]{upTotal, p},
+                                    "Uploading PDF to " + targetPrinter.getDisplayModel() + "...");
+                        };
                         opts.documentFormat = "application/pdf";
                         res = IppClient.printJob(targetPrinter, jobPdf, opts, singleUp, cancelled, activeConn, onJobAccepted);
                         recordAndCancelIfNeeded.accept(res);
@@ -1688,6 +1695,8 @@ public class PrintActivity extends AppCompatActivity {
                         me.print.print.PaperSizeMapper.PaperOption pwgPaper =
                                 me.print.print.PaperSizeMapper.resolveOption(opts.media, settings.paper);
                         String sheetBack = cachedCaps != null ? cachedCaps.pwgSheetBack : "";
+                        final int pwgEncodeWeight = jobPageCount > 1 ? 15 : 35;
+                        final int pwgUploadSpan = jobPageCount > 1 ? 15 : 50;
                         File pwgFile = me.print.print.PwgRasterEncoder.encodePdfPagesToFile(
                                 this, pdfBytes, selectedPages, 150, settings.grayscale, duplex, tumble,
                                 pwgPaper.widthPts, pwgPaper.heightPts, sheetBack,
@@ -1695,20 +1704,28 @@ public class PrintActivity extends AppCompatActivity {
                                     currentTotalHeader[0] = tot > 1
                                             ? ("Total · Page " + cur + " of " + tot)
                                             : "Total · Overall";
+                                    int encTotal = (Math.max(0, cur) * pwgEncodeWeight) / Math.max(1, tot);
                                     updateProgressUi.accept(
-                                            new int[]{PrintProgressMath.pwgEncodeTotal(cur, tot),
-                                                    PrintProgressMath.pwgEncodePage(cur, tot)},
+                                            new int[]{encTotal, PrintProgressMath.pwgEncodePage(cur, tot)},
                                             "Preparing page " + cur + " of " + tot + "...");
                                 },
                                 cancelled);
                         try {
-                            currentTotalHeader[0] = "Total · Overall";
                             opts.documentFormat = "image/pwg-raster";
                             opts.sides = settings.duplexIdx == 1 ? "two-sided-long-edge"
                                     : (settings.duplexIdx == 2 ? "two-sided-short-edge" : "one-sided");
-                            IppClient.UploadProgress pwgUp = p -> updateProgressUi.accept(
-                                    new int[]{PrintProgressMath.pwgUploadTotal(p), p},
-                                    "Uploading to " + targetPrinter.getDisplayModel() + "...");
+                            final int multiTotal = jobPageCount;
+                            IppClient.UploadProgress pwgUp = p -> {
+                                int upTotal = pwgEncodeWeight + (PrintProgressMath.clamp(p) * pwgUploadSpan) / 100;
+                                if (multiTotal > 1) {
+                                    currentTotalHeader[0] = "Total · Page 1 of " + multiTotal;
+                                } else {
+                                    currentTotalHeader[0] = "Total · Overall";
+                                }
+                                updateProgressUi.accept(
+                                        new int[]{upTotal, multiTotal > 1 ? 0 : p},
+                                        "Uploading to " + targetPrinter.getDisplayModel() + "...");
+                            };
                             res = IppClient.printJobFile(targetPrinter, pwgFile, opts, pwgUp, cancelled, activeConn, onJobAccepted);
                             recordAndCancelIfNeeded.accept(res);
                         } finally {
@@ -1802,18 +1819,27 @@ public class PrintActivity extends AppCompatActivity {
                         hist.timestampMs = System.currentTimeMillis();
                         LocalPrefs.addPrintHistory(this, hist);
                     }
-                    if (res.jobId > 0) {
-                        activeJobId[0] = res.jobId;
-                        int maxAttempts = PrintProgressMath.maxPollAttempts(jobPageCount);
-                        updateProgressUi.accept(new int[]{pollBasePct, 100},
-                                "Processing on " + targetPrinter.getDisplayModel() + "...");
-                        for (int attempt = 0; attempt < maxAttempts && !cancelled.get(); attempt++) {
-                            IppClient.JobAttributes attrs = IppClient.getJobAttributes(targetPrinter, res.jobId);
+                    if (res.jobId > 0 || !activeJobUri[0].trim().isEmpty()) {
+                        if (res.jobId > 0) activeJobId[0] = res.jobId;
+                        final String pollJobUri = activeJobUri[0].trim();
+                        final boolean isDuplexJob = isPdf && settings.duplexIdx != 0;
+                        int maxAttempts = PrintProgressMath.maxPollAttempts(jobPageCount) * 2; // 1.0s cadence
+                        int consecutiveErrors = 0;
+                        int stoppedTicks = 0;
+                        int lastLoggedState = -999;
+                        int lastLoggedDone = -1;
+                        updateProgressUi.accept(new int[]{pollBasePct, jobPageCount > 1 ? 0 : 100},
+                                "Printing on " + targetPrinter.getDisplayModel() + "...");
+                        for (int attempt = 0; attempt < maxAttempts && !cancelled.get(); ) {
+                            IppClient.JobAttributes attrs = IppClient.getJobAttributes(
+                                    targetPrinter, activeJobId[0], pollJobUri);
                             int st = attrs.jobState;
-                            // Surface live printer/job alerts (Paper Out, Jam, Cover Open, Ink Low, Waste Full)
+
+                            // Combine job-state-reasons with lightweight IPP printer-state-reasons (no SNMP UDP block!)
                             List<String> combinedReasons = new ArrayList<>(attrs.jobStateReasons);
-                            if (attempt % 3 == 0) {
-                                PrinterInfo.PrinterStatus ps = IppClient.getPrinterStatus(targetPrinter);
+                            PrinterInfo.PrinterStatus ps = null;
+                            if (attempt % 2 == 0 || st == -1 || st == IppClient.JOB_STATE_STOPPED) {
+                                ps = IppClient.getPrinterStateOnly(targetPrinter);
                                 if (ps.ok && ps.stateReasons != null) combinedReasons.addAll(ps.stateReasons);
                             }
                             final PrinterAlertMapper.Alert alert = PrinterAlertMapper.mostSevere(combinedReasons);
@@ -1830,34 +1856,87 @@ public class PrintActivity extends AppCompatActivity {
                             });
 
                             if (st == IppClient.JOB_STATE_COMPLETED) {
+                                me.print.net.AppLog.log("IPP", "Job completed jobId=" + activeJobId[0]
+                                        + " imp=" + attrs.impressionsCompleted + "/" + attrs.impressionsTotal
+                                        + " sheets=" + attrs.mediaSheetsCompleted + "/" + attrs.mediaSheetsTotal);
                                 confirmedCompleted = true;
+                                if (jobPageCount > 1) {
+                                    currentTotalHeader[0] = "Total · Page " + jobPageCount + " of " + jobPageCount;
+                                }
                                 updateProgressUi.accept(new int[]{100, 100}, "Print complete!");
                                 try { Thread.sleep(650); } catch (InterruptedException ignored) {}
                                 break;
                             } else if (st == IppClient.JOB_STATE_CANCELED || st == IppClient.JOB_STATE_ABORTED) {
                                 cancelled.set(true);
+                                me.print.net.AppLog.log("IPP", "Job stopped/canceled state=" + st + " jobId=" + activeJobId[0]);
                                 updateProgressUi.accept(new int[]{100, 100}, "Print job stopped.");
                                 break;
+                            } else if (attrs.ippStatus == 0x0406) {
+                                // Firmware already purged the finished job from queue; confirm via printer-state == Idle (3)
+                                if (ps != null && ps.ok && ps.stateCode == 3) {
+                                    confirmedCompleted = true;
+                                    updateProgressUi.accept(new int[]{100, 100}, "Print complete!");
+                                    try { Thread.sleep(650); } catch (InterruptedException ignored) {}
+                                    break;
+                                }
+                                consecutiveErrors++;
+                                if (consecutiveErrors >= 5) {
+                                    jobStateUnknown = true;
+                                    break;
+                                }
+                                try { Thread.sleep(1000); } catch (InterruptedException ignored) { break; }
+                                continue;
                             } else if (st == -1) {
-                                jobStateUnknown = true;
-                                break;
+                                // Tolerate up to 5 transient Wi-Fi/busy blips instead of dropping live tracking!
+                                consecutiveErrors++;
+                                if (consecutiveErrors >= 5) {
+                                    me.print.net.AppLog.log("IPP", "Lost job status after 5 retries jobId=" + activeJobId[0]);
+                                    jobStateUnknown = true;
+                                    break;
+                                }
+                                try { Thread.sleep(1000); } catch (InterruptedException ignored) { break; }
+                                continue;
                             }
-                            int pollPct = PrintProgressMath.pollTotalWithImpressions(
-                                    pollBasePct, attrs.impressionsCompleted, jobPageCount, attempt, maxAttempts);
+                            consecutiveErrors = 0;
+
+                            PrintProgressMath.LiveSnapshot snap = PrintProgressMath.resolveLiveProgress(
+                                    pollBasePct,
+                                    attrs.impressionsCompleted, attrs.impressionsTotal,
+                                    attrs.mediaSheetsCompleted, attrs.mediaSheetsTotal,
+                                    attrs.kOctetsProcessed, attrs.kOctets,
+                                    jobPageCount, isDuplexJob, attempt, maxAttempts);
+
+                            if (st != lastLoggedState || snap.pageCompleted != lastLoggedDone) {
+                                lastLoggedState = st;
+                                lastLoggedDone = snap.pageCompleted;
+                                me.print.net.AppLog.log("IPP", "Poll jobId=" + activeJobId[0]
+                                        + " state=" + st
+                                        + " imp=" + attrs.impressionsCompleted + "/" + attrs.impressionsTotal
+                                        + " sheets=" + attrs.mediaSheetsCompleted + "/" + attrs.mediaSheetsTotal
+                                        + " koct=" + attrs.kOctetsProcessed + "/" + attrs.kOctets
+                                        + " -> " + snap.totalPct + "%");
+                            }
+
                             String stageMsg;
-                            int pageBarPct = 100;
-                            if (jobPageCount > 1 && attrs.impressionsCompleted >= 0) {
-                                int shown = Math.max(1, Math.min(attrs.impressionsCompleted, jobPageCount));
-                                currentTotalHeader[0] = "Total · Page " + shown + " of " + jobPageCount;
-                                pageBarPct = Math.min(100, (shown * 100) / jobPageCount);
-                                stageMsg = "Printing page " + shown + " of " + jobPageCount + "...";
+                            if (jobPageCount > 1 && snap.hasRealCount && snap.pageCompleted > 0) {
+                                currentTotalHeader[0] = "Total · Page " + snap.pageCompleted + " of " + snap.pageTotal;
+                                stageMsg = "Printing page " + snap.pageCompleted + " of " + snap.pageTotal + "...";
+                            } else if (st == IppClient.JOB_STATE_STOPPED) {
+                                stageMsg = "Paused — check printer";
                             } else if (st == IppClient.JOB_STATE_PENDING || st == IppClient.JOB_STATE_HELD) {
                                 stageMsg = "Waiting in queue on " + targetPrinter.getDisplayModel() + "...";
                             } else {
                                 stageMsg = "Printing on " + targetPrinter.getDisplayModel() + "...";
                             }
-                            updateProgressUi.accept(new int[]{pollPct, pageBarPct}, stageMsg);
-                            try { Thread.sleep(1500); } catch (InterruptedException ignored) { break; }
+                            updateProgressUi.accept(new int[]{snap.totalPct, snap.pageBarPct}, stageMsg);
+
+                            // Keep dialog alive while printer is paused (Paper Out / Jam / Cover Open), up to 10 min cap
+                            if (st == IppClient.JOB_STATE_STOPPED && stoppedTicks < 600) {
+                                stoppedTicks++;
+                            } else {
+                                attempt++;
+                            }
+                            try { Thread.sleep(1000); } catch (InterruptedException ignored) { break; }
                         }
                     } else {
                         jobStateUnknown = true;

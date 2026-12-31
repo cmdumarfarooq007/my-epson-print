@@ -90,4 +90,66 @@ public final class PrintProgressMath {
         }
         return total;
     }
+
+    /**
+     * Real-time weighted live progress snapshot computed from IPP job attributes
+     * (impressions -> duplex media sheets -> k-octets processed -> gentle fallback).
+     */
+    public static final class LiveSnapshot {
+        public final int totalPct;
+        public final int pageCompleted; // 0 when unknown
+        public final int pageTotal;
+        public final int pageBarPct;
+        public final boolean hasRealCount;
+
+        public LiveSnapshot(int totalPct, int pageCompleted, int pageTotal, int pageBarPct, boolean hasRealCount) {
+            this.totalPct = clamp(totalPct);
+            this.pageCompleted = Math.max(0, pageCompleted);
+            this.pageTotal = Math.max(1, pageTotal);
+            this.pageBarPct = clamp(pageBarPct);
+            this.hasRealCount = hasRealCount;
+        }
+    }
+
+    public static LiveSnapshot resolveLiveProgress(int pollBasePct,
+                                                   int impressionsDone, int impressionsTotal,
+                                                   int sheetsDone, int sheetsTotal,
+                                                   int kOctetsDone, int kOctetsTotal,
+                                                   int expectedPages, boolean isDuplex,
+                                                   int attempt, int maxAttempts) {
+        int base = Math.max(0, Math.min(98, pollBasePct));
+        int span = 98 - base;
+        int fallbackPct = pollTotal(base, attempt, maxAttempts);
+
+        // 1. Prefer real job-impressions-completed (exact page counter)
+        if (impressionsDone >= 0 && (impressionsTotal > 0 || expectedPages > 0)) {
+            int tot = impressionsTotal > 0 ? impressionsTotal : expectedPages;
+            int done = Math.min(impressionsDone, tot);
+            if (done > 0 || (isDuplex && sheetsDone <= 0)) {
+                int pct = Math.min(98, base + (done * span) / Math.max(1, tot));
+                int pagePct = Math.min(100, (done * 100) / Math.max(1, tot));
+                return new LiveSnapshot(Math.max(fallbackPct, pct), done, tot, pagePct, done > 0);
+            }
+        }
+
+        // 2. Duplex / firmware fallback: real job-media-sheets-completed
+        if (sheetsDone > 0 && (sheetsTotal > 0 || expectedPages > 0)) {
+            int expectedSheets = isDuplex ? ((Math.max(1, expectedPages) + 1) / 2) : Math.max(1, expectedPages);
+            int tot = sheetsTotal > 0 ? sheetsTotal : expectedSheets;
+            int done = Math.min(sheetsDone, tot);
+            int pct = Math.min(98, base + (done * span) / Math.max(1, tot));
+            int pagePct = Math.min(100, (done * 100) / Math.max(1, tot));
+            return new LiveSnapshot(Math.max(fallbackPct, pct), done, tot, pagePct, true);
+        }
+
+        // 3. Printer buffer consumption fallback: job-k-octets-processed
+        if (kOctetsDone > 0 && kOctetsTotal > 0) {
+            int ratio = Math.min(100, (kOctetsDone * 100) / Math.max(1, kOctetsTotal));
+            int pct = Math.min(98, base + (ratio * span) / 100);
+            return new LiveSnapshot(Math.max(fallbackPct, pct), 0, Math.max(1, expectedPages), ratio, false);
+        }
+
+        // 4. Time-based gentle crawl when printer reports no counters yet
+        return new LiveSnapshot(fallbackPct, 0, Math.max(1, expectedPages), fallbackPct, false);
+    }
 }

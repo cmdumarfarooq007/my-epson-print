@@ -260,4 +260,31 @@ public class FeatureGapsUnitTest {
         assertEquals(1, sb.size());
         assertEquals("TRUE  |  FALSE", sb.get(0).text);
     }
+
+    @Test
+    public void printProgressMath_resolveLiveProgress_prefersImpressionsThenSheetsThenKOctets() {
+        // Real impressions: page 14 of 21 during 30..98% printing phase
+        me.print.print.PrintProgressMath.LiveSnapshot imp =
+                me.print.print.PrintProgressMath.resolveLiveProgress(30, 14, 21, -1, -1, -1, -1, 21, false, 1, 100);
+        assertTrue(imp.hasRealCount);
+        assertEquals(14, imp.pageCompleted);
+        assertEquals(21, imp.pageTotal);
+        assertEquals(66, imp.pageBarPct);
+        assertTrue(imp.totalPct >= 70 && imp.totalPct <= 80);
+
+        // Duplex fallback to physical sheets when impressions is 0
+        me.print.print.PrintProgressMath.LiveSnapshot sh =
+                me.print.print.PrintProgressMath.resolveLiveProgress(30, 0, 21, 7, 11, -1, -1, 21, true, 1, 100);
+        assertTrue(sh.hasRealCount);
+        assertEquals(7, sh.pageCompleted);
+        assertEquals(11, sh.pageTotal);
+        assertEquals(63, sh.pageBarPct);
+
+        // Buffer consumption fallback: k-octets processed
+        me.print.print.PrintProgressMath.LiveSnapshot ko =
+                me.print.print.PrintProgressMath.resolveLiveProgress(30, -1, -1, -1, -1, 500, 1000, 10, false, 1, 100);
+        assertFalse(ko.hasRealCount);
+        assertEquals(50, ko.pageBarPct);
+        assertTrue(ko.totalPct >= 60 && ko.totalPct <= 70);
+    }
 }

@@ -36,9 +36,14 @@ public class IppClient {
 
     public static class JobAttributes {
         public boolean ok = false;
+        public int ippStatus = -1;
         public int jobState = -1;
+        public int impressionsTotal = -1;
         public int impressionsCompleted = -1;
+        public int mediaSheetsTotal = -1;
         public int mediaSheetsCompleted = -1;
+        public int kOctets = -1;
+        public int kOctetsProcessed = -1;
         public List<String> jobStateReasons = new ArrayList<>();
         public List<String> printerStateReasons = new ArrayList<>();
     }
@@ -774,11 +779,29 @@ public class IppClient {
     }
 
     /**
-     * Queries RFC 8011 job attributes including physical page counts and state reasons.
+     * Queries RFC 8011 job attributes including physical page counts, duplex sheet counts,
+     * processed kilobytes, and state reasons. Prefers job-uri when available, falling back
+     * to printer-uri + job-id (matching Epson EcoTank IPP firmware quirks).
      */
     public static JobAttributes getJobAttributes(PrinterInfo printer, int jobId) {
+        return getJobAttributes(printer, jobId, null);
+    }
+
+    public static JobAttributes getJobAttributes(PrinterInfo printer, int jobId, String jobUri) {
+        boolean hasUri = jobUri != null && !jobUri.trim().isEmpty();
+        if (hasUri) {
+            JobAttributes byUri = queryJobAttributesInternal(printer, jobId, jobUri.trim());
+            if (byUri.ok) return byUri;
+            if (jobId <= 0) return byUri;
+        }
+        if (jobId > 0) {
+            return queryJobAttributesInternal(printer, jobId, null);
+        }
+        return new JobAttributes();
+    }
+
+    private static JobAttributes queryJobAttributesInternal(PrinterInfo printer, int jobId, String jobUri) {
         JobAttributes attrs = new JobAttributes();
-        if (jobId <= 0) return attrs;
         try {
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(buf);
@@ -790,26 +813,70 @@ public class IppClient {
             out.writeByte(TAG_OPERATION);
             writeStringAttr(out, VAL_CHARSET, "attributes-charset", "utf-8");
             writeStringAttr(out, VAL_NATURAL_LANG, "attributes-natural-language", "en");
-            writeStringAttr(out, VAL_URI, "printer-uri", printer.getIppUri());
-            writeIntAttr(out, VAL_INTEGER, "job-id", jobId);
+            if (jobUri != null && !jobUri.isEmpty()) {
+                writeStringAttr(out, VAL_URI, "job-uri", jobUri);
+            } else {
+                writeStringAttr(out, VAL_URI, "printer-uri", printer.getIppUri());
+                writeIntAttr(out, VAL_INTEGER, "job-id", jobId);
+            }
             writeStringAttr(out, VAL_KEYWORD, "requested-attributes", "job-state");
             writeAdditionalString(out, VAL_KEYWORD, "job-state-reasons");
+            writeAdditionalString(out, VAL_KEYWORD, "job-impressions");
             writeAdditionalString(out, VAL_KEYWORD, "job-impressions-completed");
+            writeAdditionalString(out, VAL_KEYWORD, "job-media-sheets");
             writeAdditionalString(out, VAL_KEYWORD, "job-media-sheets-completed");
+            writeAdditionalString(out, VAL_KEYWORD, "job-k-octets");
+            writeAdditionalString(out, VAL_KEYWORD, "job-k-octets-processed");
             out.writeByte(TAG_END);
 
-            byte[] response = postIpp(printer, buf.toByteArray(), 3500, 4000, null, null);
+            byte[] response = postIpp(printer, buf.toByteArray(), 3500, 4500, null, null);
             IppResponse parsed = parseResponse(response);
+            attrs.ippStatus = parsed.statusCode;
             if (parsed.statusCode >= 0x0400) return attrs;
             attrs.ok = true;
             attrs.jobState = parsed.firstInt("job-state", -1);
+            attrs.impressionsTotal = parsed.firstInt("job-impressions", -1);
             attrs.impressionsCompleted = parsed.firstInt("job-impressions-completed", -1);
+            attrs.mediaSheetsTotal = parsed.firstInt("job-media-sheets", -1);
             attrs.mediaSheetsCompleted = parsed.firstInt("job-media-sheets-completed", -1);
+            attrs.kOctets = parsed.firstInt("job-k-octets", -1);
+            attrs.kOctetsProcessed = parsed.firstInt("job-k-octets-processed", -1);
             attrs.jobStateReasons = parsed.getStrings("job-state-reasons");
             return attrs;
         } catch (Exception e) {
             return attrs;
         }
+    }
+
+    /**
+     * Lightweight printer-state + printer-state-reasons check (skips SNMP fallback so
+     * mid-job polling never blocks on UDP 161 or fires unnecessary network traffic).
+     */
+    public static PrinterInfo.PrinterStatus getPrinterStateOnly(PrinterInfo printer) {
+        PrinterInfo.PrinterStatus st = new PrinterInfo.PrinterStatus();
+        try {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(buf);
+            out.writeByte(2);
+            out.writeByte(0);
+            out.writeShort(IPP_OP_GET_PRINTER_ATTRIBUTES);
+            out.writeInt(6);
+
+            out.writeByte(TAG_OPERATION);
+            writeStringAttr(out, VAL_CHARSET, "attributes-charset", "utf-8");
+            writeStringAttr(out, VAL_NATURAL_LANG, "attributes-natural-language", "en");
+            writeStringAttr(out, VAL_URI, "printer-uri", printer.getIppUri());
+            writeStringAttr(out, VAL_KEYWORD, "requested-attributes", "printer-state");
+            writeAdditionalString(out, VAL_KEYWORD, "printer-state-reasons");
+            out.writeByte(TAG_END);
+
+            byte[] response = postIpp(printer, buf.toByteArray(), 2500, 3000, null, null);
+            IppResponse parsed = parseResponse(response);
+            st.ok = parsed.statusCode < 0x0400;
+            st.stateCode = parsed.firstInt("printer-state", 0);
+            st.stateReasons = parsed.getStrings("printer-state-reasons");
+        } catch (Exception ignored) {}
+        return st;
     }
 
     /**
