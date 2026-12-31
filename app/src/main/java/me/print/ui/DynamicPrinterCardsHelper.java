@@ -34,16 +34,16 @@ public final class DynamicPrinterCardsHelper {
         void onTapActive(PrinterInfo printer);
     }
 
-    private static final int COLOR_NAVY = Color.parseColor("#002B80");
-    private static final int COLOR_ACTIVE_BG = Color.parseColor("#EBF2FF");
-    private static final int COLOR_ACTIVE_DIVIDER = Color.parseColor("#C7D8F5");
-    private static final int COLOR_BORDER = Color.parseColor("#DCE2EC");
-    private static final int COLOR_DIVIDER = Color.parseColor("#E5E9F0");
-    private static final int COLOR_TEXT = Color.parseColor("#111827");
-    private static final int COLOR_MUTED = Color.parseColor("#6B7280");
-    private static final int COLOR_GREEN = Color.parseColor("#15803D");
-    private static final int COLOR_RED = Color.parseColor("#B42318");
-    private static final int COLOR_BLUE = Color.parseColor("#2563EB");
+    private static final int COLOR_NAVY = 0xFF002B80;
+    private static final int COLOR_ACTIVE_BG = 0xFFEBF2FF;
+    private static final int COLOR_ACTIVE_DIVIDER = 0xFFC7D8F5;
+    private static final int COLOR_BORDER = 0xFFDCE2EC;
+    private static final int COLOR_DIVIDER = 0xFFE5E9F0;
+    private static final int COLOR_TEXT = 0xFF111827;
+    private static final int COLOR_MUTED = 0xFF6B7280;
+    private static final int COLOR_GREEN = 0xFF15803D;
+    private static final int COLOR_RED = 0xFFB42318;
+    private static final int COLOR_BLUE = 0xFF2563EB;
 
     private DynamicPrinterCardsHelper() {}
 
